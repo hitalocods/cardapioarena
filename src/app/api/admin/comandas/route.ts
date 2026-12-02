@@ -2,7 +2,10 @@ import { NextResponse } from "next/server";
 import { ComandaStatus } from "@prisma/client";
 import { db } from "@/lib/db";
 import { requireRole } from "@/lib/auth";
-import { buildComandaSummaryDTO } from "@/lib/comandas";
+import {
+  buildComandaSummaryDTO,
+  reconcileSettledComandaIfNeeded,
+} from "@/lib/comandas";
 
 export async function GET(request: Request) {
   const auth = await requireRole("DONO", "ATENDENTE");
@@ -33,8 +36,32 @@ export async function GET(request: Request) {
       },
     });
 
+    const summaries = comandas.map(buildComandaSummaryDTO);
+
+    if (status === ComandaStatus.ABERTA) {
+      const settledIds = summaries
+        .filter((c) => c.total > 0 && c.saldo <= 0)
+        .map((c) => c.id);
+
+      if (settledIds.length > 0) {
+        const settledClosedSet = new Set<string>();
+        await Promise.all(
+          settledIds.map(async (id) => {
+            const closed = await reconcileSettledComandaIfNeeded(id);
+            if (closed) settledClosedSet.add(id);
+          })
+        );
+        return NextResponse.json(
+          {
+            comandas: summaries.filter((c) => !settledClosedSet.has(c.id)),
+          },
+          { headers: { "Cache-Control": "no-store" } }
+        );
+      }
+    }
+
     return NextResponse.json(
-      { comandas: comandas.map(buildComandaSummaryDTO) },
+      { comandas: summaries },
       { headers: { "Cache-Control": "no-store" } }
     );
   } catch (error) {

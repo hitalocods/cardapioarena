@@ -8,6 +8,7 @@ import type {
   Pagamento,
   PagamentoStatus,
   Pedido,
+  PedidoOrigem,
   PedidoStatus,
   Prisma,
   PrismaClient,
@@ -37,6 +38,8 @@ export interface ComandaItemDTO {
   id: string;
   pedidoId: string;
   pedidoNumero: number;
+  pedidoOrigem: PedidoOrigem;
+  lancadoPor: string | null;
   pedidoStatus: PedidoStatus;
   nomeSnapshot: string;
   precoSnapshot: number;
@@ -60,6 +63,8 @@ export interface ComandaPessoaDTO {
 export interface ComandaPedidoDTO {
   id: string;
   numero: number;
+  origem: PedidoOrigem;
+  lancadoPor: string | null;
   nomeCliente: string;
   telefone: string;
   status: PedidoStatus;
@@ -136,24 +141,66 @@ export type ComandaWithRelations = {
 
 /**
  * Garante exatamente 1 comanda ABERTA por mesa em cenários concorrentes.
- * Usa FOR SHARE na leitura (bloqueia contra fechamento simultâneo) e
- * ON CONFLICT ("mesaAberta") DO NOTHING na criação.
+ * Usa FOR SHARE na leitura (bloqueia contra fechamento simultâneo sem serializar
+ * pedidos concorrentes na mesma mesa) e ON CONFLICT ("mesaAberta") DO NOTHING na criação.
+ * Se encontrar uma comanda legada já 100% quitada presa como ABERTA, encerra-a
+ * antes de abrir uma nova comanda limpa para o novo cliente.
  */
 export async function ensureOpenComandaForMesa(
   tx: Prisma.TransactionClient,
   mesaNumero: number
 ): Promise<{ id: string }> {
   for (let attempt = 0; attempt < 4; attempt += 1) {
-    const existing = await tx.$queryRaw<Array<{ id: string }>>`
-      SELECT "id"
-      FROM "Comanda"
-      WHERE "mesaAberta" = ${mesaNumero}
-        AND "tipo" = 'MESA'::"ComandaTipo"
-        AND "status" = 'ABERTA'::"ComandaStatus"
+    const existing = await tx.$queryRaw<
+      Array<{ id: string; isSettled: boolean }>
+    >`
+      SELECT
+        c."id",
+        (
+          COALESCE((
+            SELECT SUM(ip."precoSnapshot" * ip."quantidade")
+            FROM "Pedido" p
+            JOIN "ItemPedido" ip ON ip."pedidoId" = p."id"
+            WHERE p."comandaId" = c."id"
+              AND p."status" <> 'CANCELADO'::"PedidoStatus"
+          ), 0) > 0
+          AND COALESCE((
+            SELECT SUM(pag."valor")
+            FROM "Pagamento" pag
+            WHERE pag."comandaId" = c."id"
+              AND pag."status" = 'ATIVO'::"PagamentoStatus"
+          ), 0) >= COALESCE((
+            SELECT SUM(ip."precoSnapshot" * ip."quantidade")
+            FROM "Pedido" p
+            JOIN "ItemPedido" ip ON ip."pedidoId" = p."id"
+            WHERE p."comandaId" = c."id"
+              AND p."status" <> 'CANCELADO'::"PedidoStatus"
+          ), 0)
+        ) AS "isSettled"
+      FROM "Comanda" c
+      WHERE c."mesaAberta" = ${mesaNumero}
+        AND c."tipo" = 'MESA'::"ComandaTipo"
+        AND c."status" = 'ABERTA'::"ComandaStatus"
       FOR SHARE
     `;
 
     if (existing[0]?.id) {
+      if (existing[0].isSettled) {
+        await tx.$executeRaw`
+          UPDATE "Comanda"
+          SET
+            "status" = 'FECHADA'::"ComandaStatus",
+            "mesaAberta" = NULL,
+            "fechadaEm" = NOW(),
+            "pediuConta" = false,
+            "pediuContaDetalhes" = NULL,
+            "updatedAt" = NOW()
+          WHERE "id" = ${existing[0].id}
+            AND "status" = 'ABERTA'::"ComandaStatus"
+        `;
+        continue;
+      }
+
       return { id: existing[0].id };
     }
 
@@ -191,6 +238,52 @@ export async function ensureOpenComandaForMesa(
   }
 
   throw new Error(`Não foi possível obter comanda aberta para a mesa ${mesaNumero}.`);
+}
+
+/**
+ * Reconcilia uma comanda ABERTA legada que já esteja 100% quitada (total > 0 e saldo <= 0),
+ * encerrando-a para que novas mesas não sejam mescladas com ela.
+ */
+export async function reconcileSettledComandaIfNeeded(
+  comandaId: string
+): Promise<boolean> {
+  return db.$transaction(async (tx) => {
+    const locked = await lockComandaForUpdate(tx, comandaId);
+    if (!locked || locked.status !== "ABERTA" || locked.tipo !== "MESA") {
+      return false;
+    }
+
+    const [pedidos, pagamentosAtivos] = await Promise.all([
+      tx.pedido.findMany({
+        where: { comandaId, status: { not: "CANCELADO" } },
+        include: { itens: true },
+      }),
+      tx.pagamento.findMany({
+        where: { comandaId, status: "ATIVO" },
+        orderBy: { createdAt: "desc" },
+      }),
+    ]);
+
+    const { total, saldo } = computeComandaTotals(pedidos, pagamentosAtivos);
+    if (total <= 0 || saldo > 0) {
+      return false;
+    }
+
+    const latestPaymentDate = pagamentosAtivos[0]?.createdAt ?? new Date();
+
+    await tx.comanda.update({
+      where: { id: comandaId },
+      data: {
+        status: "FECHADA",
+        mesaAberta: null,
+        fechadaEm: latestPaymentDate,
+        pediuConta: false,
+        pediuContaDetalhes: null,
+      },
+    });
+
+    return true;
+  });
 }
 
 export async function lockComandaForUpdate(
@@ -331,6 +424,8 @@ export function buildComandaDetailDTO(
         id: item.id,
         pedidoId: pedido.id,
         pedidoNumero: pedido.numero,
+        pedidoOrigem: pedido.origem,
+        lancadoPor: pedido.lancadoPor,
         pedidoStatus: pedido.status,
         nomeSnapshot: item.nomeSnapshot,
         precoSnapshot: item.precoSnapshot,
@@ -369,6 +464,8 @@ export function buildComandaDetailDTO(
     .map((p) => ({
       id: p.id,
       numero: p.numero,
+      origem: p.origem,
+      lancadoPor: p.lancadoPor,
       nomeCliente: p.nomeCliente,
       telefone: p.telefone,
       status: p.status,

@@ -118,6 +118,26 @@ export async function PATCH(
             "Não é possível cancelar este pedido porque os pagamentos já registrados na comanda superam o novo total. Estorne o pagamento antes."
           );
         }
+
+        if (
+          lockedComanda &&
+          lockedComanda.status === "ABERTA" &&
+          lockedComanda.tipo === "MESA" &&
+          pedidosComanda.length === 0 &&
+          pagamentosAtivos.length === 0
+        ) {
+          await tx.comanda.update({
+            where: { id: current.comandaId },
+            data: {
+              status: "FECHADA",
+              mesaAberta: null,
+              fechadaEm: new Date(),
+              pediuConta: false,
+              pediuContaDetalhes: null,
+              fechadaPorPerfil: executorRole,
+            },
+          });
+        }
       }
 
       // Update condicional para impedir que dois cliques/funcionários executem a transição duas vezes

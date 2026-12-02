@@ -163,6 +163,7 @@ export async function POST(
           pagamento: existingFast[0],
           pagamentos: existingFast,
           comanda,
+          autoFechada: comanda?.status === "FECHADA",
         },
         { status: 200 }
       );
@@ -173,9 +174,6 @@ export async function POST(
         const locked = await lockComandaForUpdate(tx, comandaId);
         if (!locked) {
           throw new ApiBusinessError(404, "Comanda não encontrada.");
-        }
-        if (locked.status !== "ABERTA") {
-          throw new ApiBusinessError(409, "Esta comanda já foi fechada.");
         }
 
         // Recheca idempotência dentro da transação com lock da comanda
@@ -191,6 +189,7 @@ export async function POST(
             const comanda = await loadComandaDetail(comandaId, tx);
             return {
               created: false,
+              autoFechada: comanda?.status === "FECHADA",
               pagamentos: existingInside,
               comanda,
             };
@@ -209,10 +208,15 @@ export async function POST(
             const comanda = await loadComandaDetail(comandaId, tx);
             return {
               created: false,
+              autoFechada: comanda?.status === "FECHADA",
               pagamentos: [existingInside],
               comanda,
             };
           }
+        }
+
+        if (locked.status !== "ABERTA") {
+          throw new ApiBusinessError(409, "Esta comanda já foi fechada.");
         }
 
         const [pedidos, pagamentosAtivos] = await Promise.all([
@@ -443,9 +447,33 @@ export async function POST(
           }
         }
 
+        const totalPagoAgora = createdPagamentos.reduce(
+          (acc, p) => acc + p.valor,
+          0
+        );
+        const novoSaldo = saldo - totalPagoAgora;
+        let autoFechada = false;
+
+        if (novoSaldo <= 0 && locked.tipo === "MESA") {
+          await tx.comanda.update({
+            where: { id: comandaId },
+            data: {
+              status: "FECHADA",
+              mesaAberta: null,
+              fechadaEm: new Date(),
+              pediuConta: false,
+              pediuContaDetalhes: null,
+              motivoFechamentoPendente: null,
+              fechadaPorPerfil: executorRole,
+            },
+          });
+          autoFechada = true;
+        }
+
         const comanda = await loadComandaDetail(comandaId, tx);
         return {
           created: true,
+          autoFechada,
           pagamentos: createdPagamentos,
           comanda,
         };
@@ -461,6 +489,7 @@ export async function POST(
         pagamento: result.pagamentos[0],
         pagamentos: result.pagamentos,
         comanda: result.comanda,
+        autoFechada: result.autoFechada,
       },
       { status: result.created ? 201 : 200 }
     );
@@ -488,6 +517,7 @@ export async function POST(
             pagamento: existing[0],
             pagamentos: existing,
             comanda,
+            autoFechada: comanda?.status === "FECHADA",
           },
           { status: 200 }
         );

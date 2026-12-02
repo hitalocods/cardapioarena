@@ -62,6 +62,22 @@ export async function POST(
           throw new FecharComandaError(404, "Comanda não encontrada.");
         }
         if (locked.status !== "ABERTA") {
+          if (locked.status === "FECHADA" && !forcarComSaldo) {
+            const [pedidos, pagamentosAtivos] = await Promise.all([
+              tx.pedido.findMany({
+                where: { comandaId, status: { not: "CANCELADO" } },
+                include: { itens: true },
+              }),
+              tx.pagamento.findMany({
+                where: { comandaId, status: "ATIVO" },
+              }),
+            ]);
+            const { saldo } = computeComandaTotals(pedidos, pagamentosAtivos);
+            if (saldo <= 0) {
+              const comanda = await loadComandaDetail(comandaId, tx);
+              return comanda;
+            }
+          }
           throw new FecharComandaError(409, "Esta comanda já foi fechada.");
         }
 

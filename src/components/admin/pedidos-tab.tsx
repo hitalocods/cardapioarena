@@ -39,6 +39,7 @@ export interface AdminPedido {
     nomeSnapshot: string;
     precoSnapshot: number;
     quantidade: number;
+    pagamentoId?: string | null;
   }>;
 }
 
@@ -312,6 +313,13 @@ export function PedidosTab({
             const badgeStyle = PEDIDO_STATUS_STYLES[pedido.status];
             const isBusy = updatingId === pedido.id;
             const confirmingCancel = confirmCancelId === pedido.id;
+            const paidItemsCount = pedido.itens.filter(
+              (item) => Boolean(item.pagamentoId)
+            ).length;
+            const isFullyPaid =
+              pedido.itens.length > 0 && paidItemsCount === pedido.itens.length;
+            const isPartiallyPaid =
+              paidItemsCount > 0 && paidItemsCount < pedido.itens.length;
 
             return (
               <article
@@ -336,8 +344,26 @@ export function PedidosTab({
                         </span>
                         {pedido.origem === "GARCOM" && (
                           <span className="rounded-full bg-[var(--brand-primary-soft)] px-2.5 py-0.5 text-xs font-bold text-[var(--brand-primary-foreground)]">
-                            Garçom
+                            Manual · Garçom
                             {pedido.lancadoPor ? ` (${pedido.lancadoPor})` : ""}
+                          </span>
+                        )}
+                        {pedido.origem === "BALCAO" && (
+                          <span className="rounded-full bg-[var(--surface-subtle)] px-2.5 py-0.5 text-xs font-bold text-[var(--foreground)]">
+                            Balcão
+                          </span>
+                        )}
+                        {isFullyPaid ? (
+                          <span className="rounded-full bg-[var(--status-pronto-bg)] px-2.5 py-0.5 text-xs font-extrabold text-[var(--status-pronto-fg)]">
+                            Pago
+                          </span>
+                        ) : isPartiallyPaid ? (
+                          <span className="rounded-full bg-[var(--status-preparando-bg)] px-2.5 py-0.5 text-xs font-extrabold text-[var(--status-preparando-fg)]">
+                            Pago parcial
+                          </span>
+                        ) : (
+                          <span className="rounded-full bg-[var(--status-cancelado-bg)] px-2.5 py-0.5 text-xs font-extrabold text-[var(--status-cancelado-fg)]">
+                            Não pago
                           </span>
                         )}
                       </div>
@@ -385,7 +411,11 @@ export function PedidosTab({
                 <div className="flex flex-col gap-3 border-t border-[var(--border)] pt-4">
                   <div className="flex items-center justify-between">
                     <span className="text-base font-bold text-[var(--muted-foreground)]">
-                      Total a cobrar
+                      {isFullyPaid
+                        ? "Já pago"
+                        : isPartiallyPaid
+                        ? "Parcialmente pago"
+                        : "Em aberto · Não pago"}
                     </span>
                     <span className="text-2xl font-black text-[var(--foreground)]">
                       {formatCurrency(pedido.total)}

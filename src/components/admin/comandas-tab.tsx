@@ -46,6 +46,7 @@ import {
   splitEquallyCentavos,
 } from "@/lib/format";
 import { formatPessoaContato } from "@/lib/phone";
+import { generateIdempotencyKey } from "@/lib/utils";
 
 const RECEBIDO_POR_STORAGE_KEY = "ahb_recebido_por_v1";
 
@@ -72,18 +73,26 @@ export function ComandasTab({
   onOpenCountChange,
   onMobileDetailOpenChange,
   role = "DONO",
+  initialSelectedId = null,
+  onConsumeInitialSelectedId,
 }: {
   onOpenCountChange?: (count: number) => void;
   onMobileDetailOpenChange?: (open: boolean) => void;
   role?: AdminRole;
+  initialSelectedId?: string | null;
+  onConsumeInitialSelectedId?: () => void;
 }) {
   const [statusFilter, setStatusFilter] =
     React.useState<ComandaStatus>("ABERTA");
   const [comandas, setComandas] = React.useState<ComandaSummaryDTO[]>([]);
-  const [selectedId, setSelectedId] = React.useState<string | null>(null);
+  const [selectedId, setSelectedId] = React.useState<string | null>(
+    initialSelectedId
+  );
   const [detail, setDetail] = React.useState<ComandaDetailDTO | null>(null);
   const [loadingList, setLoadingList] = React.useState(true);
-  const [loadingDetail, setLoadingDetail] = React.useState(false);
+  const [loadingDetail, setLoadingDetail] = React.useState(
+    Boolean(initialSelectedId)
+  );
   const [refreshing, setRefreshing] = React.useState(false);
   const [error, setError] = React.useState<string | null>(null);
   const [feedback, setFeedback] = React.useState<string | null>(null);
@@ -120,6 +129,11 @@ export function ComandasTab({
       onMobileDetailOpenChange?.(false);
     };
   }, [selectedId, onMobileDetailOpenChange]);
+
+  React.useEffect(() => {
+    if (!initialSelectedId) return;
+    onConsumeInitialSelectedId?.();
+  }, [initialSelectedId, onConsumeInitialSelectedId]);
 
   // Modal de estorno
   const [estornoTarget, setEstornoTarget] = React.useState<{
@@ -418,7 +432,7 @@ export function ComandasTab({
     setPayError(null);
 
     if (!payIdempotencyKeyRef.current) {
-      payIdempotencyKeyRef.current = crypto.randomUUID();
+      payIdempotencyKeyRef.current = generateIdempotencyKey();
     }
     const idempotencyKey = payIdempotencyKeyRef.current;
 
@@ -489,16 +503,29 @@ export function ComandasTab({
         return;
       }
 
-      if (data.comanda) {
-        setDetail(data.comanda as ComandaDetailDTO);
-      } else {
-        await fetchDetail(detail.id);
-      }
+      const updatedComanda = data.comanda as ComandaDetailDTO | undefined;
+      const mesaNumeroClosed = updatedComanda?.mesaNumero ?? detail.mesaNumero;
+      const closedNow =
+        Boolean(data.autoFechada) || updatedComanda?.status === "FECHADA";
+
       setSelectedItemIds([]);
       setPayMode(null);
       payIdempotencyKeyRef.current = null;
-      setFeedback("Pagamento registrado com sucesso.");
-      void fetchList(statusFilter, false);
+
+      if (closedNow && statusFilter === "ABERTA") {
+        setSelectedId(null);
+        setDetail(null);
+        setFeedback(
+          `Pagamento registrado! Comanda da Mesa ${mesaNumeroClosed} quitada e fechada automaticamente.`
+        );
+      } else if (updatedComanda) {
+        setDetail(updatedComanda);
+        setFeedback("Pagamento registrado com sucesso.");
+      } else {
+        await fetchDetail(detail.id);
+        setFeedback("Pagamento registrado com sucesso.");
+      }
+      await fetchList(statusFilter, false);
     } catch {
       setPayError("Falha de conexão. Clique novamente para tentar de novo.");
     } finally {
@@ -530,15 +557,25 @@ export function ComandasTab({
         setEstornoError(data.error ?? "Não foi possível estornar.");
         return;
       }
-      if (data.comanda) {
-        setDetail(data.comanda as ComandaDetailDTO);
+      const updatedComanda = data.comanda as ComandaDetailDTO | undefined;
+      if (data.reaberta) {
+        setStatusFilter("ABERTA");
+      }
+      if (updatedComanda) {
+        setDetail(updatedComanda);
       } else {
         await fetchDetail(detail.id);
       }
       setEstornoTarget(null);
       setEstornoMotivo("");
-      setFeedback("Pagamento estornado e itens liberados novamente.");
-      void fetchList(statusFilter, false);
+      setFeedback(
+        data.reaberta
+          ? `Pagamento estornado e comanda da Mesa ${
+              updatedComanda?.mesaNumero ?? detail.mesaNumero
+            } reaberta.`
+          : "Pagamento estornado e itens liberados novamente."
+      );
+      await fetchList(data.reaberta ? "ABERTA" : statusFilter, false);
     } catch {
       setEstornoError("Erro de conexão ao estornar pagamento.");
     } finally {
@@ -628,7 +665,8 @@ export function ComandasTab({
                   Comandas ({comandas.length})
                 </h2>
                 <p className="text-xs text-[var(--muted-foreground)]">
-                  Conta por mesa até encerrar e liberar para os próximos clientes.
+                  Mesas com saldo em aberto. Ao quitar tudo, a comanda fecha
+                  automaticamente.
                 </p>
               </div>
               <Button
@@ -757,8 +795,12 @@ export function ComandasTab({
                             ? `Conta · ${comanda.pediuContaDetalhes}`
                             : "Pediu conta"}
                         </Badge>
-                      ) : comanda.saldo === 0 && comanda.total > 0 ? (
+                      ) : comanda.status === "ABERTA" && comanda.saldo > 0 ? (
+                        <Badge variant="warning">Não pago</Badge>
+                      ) : comanda.status === "FECHADA" && comanda.saldo === 0 ? (
                         <Badge variant="default">Quitada</Badge>
+                      ) : comanda.status === "FECHADA" && comanda.saldo > 0 ? (
+                        <Badge variant="destructive">Fechada c/ saldo</Badge>
                       ) : null}
                     </div>
 
@@ -1046,15 +1088,19 @@ export function ComandasTab({
                             </>
                           )}
 
-                          <Button
-                            variant={detail.saldo === 0 ? "default" : "outline"}
-                            size="lg"
-                            onClick={handleOpenFechar}
-                            className="ml-auto"
-                          >
-                            <Lock className="h-4 w-4" />
-                            Fechar mesa
-                          </Button>
+                          {(detail.saldo === 0 || role === "DONO") && (
+                            <Button
+                              variant={detail.saldo === 0 ? "default" : "outline"}
+                              size="lg"
+                              onClick={handleOpenFechar}
+                              className="ml-auto"
+                            >
+                              <Lock className="h-4 w-4" />
+                              {detail.saldo > 0
+                                ? "Encerrar c/ pendência"
+                                : "Fechar mesa"}
+                            </Button>
+                          )}
                         </div>
                       )}
 
@@ -1121,8 +1167,8 @@ export function ComandasTab({
                                         }
                                       >
                                         {pessoa.tudoPago
-                                          ? "Itens pagos"
-                                          : `Pendente: ${formatCurrency(
+                                          ? "Pago"
+                                          : `Não pagou · ${formatCurrency(
                                               pessoa.valorPendente
                                             )}`}
                                       </Badge>
@@ -1220,37 +1266,45 @@ export function ComandasTab({
                                           ) : (
                                             <CheckCircle2 className="mt-0.5 h-4 w-4 shrink-0 text-[var(--brand-primary-strong)]" />
                                           )}
-                                          <span className="min-w-0 break-words font-semibold text-[var(--foreground)]">
-                                            <span className="mr-1.5 font-black text-[var(--brand-primary-strong)]">
-                                              {item.quantidade}x
+                                            <span className="min-w-0 break-words font-semibold text-[var(--foreground)]">
+                                              <span className="mr-1.5 font-black text-[var(--brand-primary-strong)]">
+                                                {item.quantidade}x
+                                              </span>
+                                              {item.nomeSnapshot}
+                                              {item.pedidoOrigem === "GARCOM" && (
+                                                <span className="ml-1.5 inline-flex items-center rounded-full bg-[var(--brand-primary-soft)] px-2 py-0.5 text-[10px] font-bold text-[var(--brand-primary-foreground)]">
+                                                  Manual
+                                                  {item.lancadoPor
+                                                    ? ` · ${item.lancadoPor}`
+                                                    : ""}
+                                                </span>
+                                              )}
+                                              <span className="ml-1.5 hidden text-xs font-normal text-[var(--muted-foreground)] sm:inline">
+                                                · #{item.pedidoNumero} (
+                                                {
+                                                  PEDIDO_STATUS_LABELS[
+                                                    item.pedidoStatus
+                                                  ]
+                                                }
+                                                )
+                                              </span>
                                             </span>
-                                            {item.nomeSnapshot}
-                                            <span className="ml-1.5 hidden text-xs font-normal text-[var(--muted-foreground)] sm:inline">
-                                              · #{item.pedidoNumero} (
-                                              {
-                                                PEDIDO_STATUS_LABELS[
-                                                  item.pedidoStatus
-                                                ]
-                                              }
-                                              )
-                                            </span>
-                                          </span>
-                                        </label>
+                                          </label>
 
-                                        <div className="flex shrink-0 items-center gap-2">
-                                          <span
-                                            className={`text-[11px] font-bold ${
-                                              item.pago
-                                                ? "text-[var(--brand-primary-strong)]"
-                                                : "text-[var(--muted-foreground)]"
-                                            }`}
-                                          >
-                                            {item.pago ? "Pago" : "Pendente"}
-                                          </span>
-                                          <span className="font-extrabold text-[var(--foreground)]">
-                                            {formatCurrency(item.subtotal)}
-                                          </span>
-                                        </div>
+                                          <div className="flex shrink-0 items-center gap-2">
+                                            <span
+                                              className={`rounded-full px-2 py-0.5 text-[11px] font-extrabold ${
+                                                item.pago
+                                                  ? "bg-[var(--status-pronto-bg)] text-[var(--status-pronto-fg)]"
+                                                  : "bg-[var(--status-preparando-bg)] text-[var(--status-preparando-fg)]"
+                                              }`}
+                                            >
+                                              {item.pago ? "Pago" : "Não pago"}
+                                            </span>
+                                            <span className="font-extrabold text-[var(--foreground)]">
+                                              {formatCurrency(item.subtotal)}
+                                            </span>
+                                          </div>
                                       </li>
                                     );
                                   })}
@@ -1345,7 +1399,7 @@ export function ComandasTab({
                                 </div>
 
                                 {!estornado &&
-                                  detail.status === "ABERTA" &&
+                                  detail.tipo === "MESA" &&
                                   role === "DONO" && (
                                     <Button
                                       variant="outline"
@@ -1443,17 +1497,21 @@ export function ComandasTab({
                     </>
                   )}
 
-                  <Button
-                    variant={detail.saldo === 0 ? "default" : "outline"}
-                    size="default"
-                    onClick={handleOpenFechar}
-                    className={`${
-                      detail.saldo === 0 ? "w-full" : "bg-white text-xs"
-                    }`}
-                  >
-                    <Lock className="h-4 w-4 shrink-0" />
-                    Fechar mesa
-                  </Button>
+                  {(detail.saldo === 0 || role === "DONO") && (
+                    <Button
+                      variant={detail.saldo === 0 ? "default" : "outline"}
+                      size="default"
+                      onClick={handleOpenFechar}
+                      className={`${
+                        detail.saldo === 0 ? "w-full" : "bg-white text-xs"
+                      }`}
+                    >
+                      <Lock className="h-4 w-4 shrink-0" />
+                      {detail.saldo > 0
+                        ? "Encerrar c/ pendência"
+                        : "Fechar mesa"}
+                    </Button>
+                  )}
                 </div>
               </div>
             )}

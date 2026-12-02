@@ -44,17 +44,35 @@ export async function POST(
   }
 
   try {
-    const comanda = await db.$transaction(
+    const result = await db.$transaction(
       async (tx) => {
         const locked = await lockComandaForUpdate(tx, comandaId);
         if (!locked) {
           throw new EstornoError(404, "Comanda não encontrada.");
         }
-        if (locked.status !== "ABERTA") {
+        if (locked.tipo !== "MESA") {
           throw new EstornoError(
             409,
-            "Só é possível estornar pagamentos de uma comanda aberta."
+            "Para cancelar uma venda de balcão, use a aba Balcão."
           );
+        }
+
+        const wasClosed = locked.status === "FECHADA";
+        if (wasClosed && locked.mesaNumero !== null) {
+          const otherOpen = await tx.comanda.findFirst({
+            where: {
+              mesaAberta: locked.mesaNumero,
+              status: "ABERTA",
+              id: { not: comandaId },
+            },
+            select: { id: true },
+          });
+          if (otherOpen) {
+            throw new EstornoError(
+              409,
+              `Já existe outra comanda aberta na Mesa ${locked.mesaNumero}. Feche-a antes de estornar este pagamento para reabrir a comanda anterior.`
+            );
+          }
         }
 
         const affectedPag = await tx.$executeRaw`
@@ -82,12 +100,28 @@ export async function POST(
           WHERE "pagamentoId" = ${pagamentoId}
         `;
 
-        return loadComandaDetail(comandaId, tx);
+        if (wasClosed) {
+          await tx.comanda.update({
+            where: { id: comandaId },
+            data: {
+              status: "ABERTA",
+              mesaAberta: locked.mesaNumero,
+              fechadaEm: null,
+              motivoFechamentoPendente: null,
+            },
+          });
+        }
+
+        const comanda = await loadComandaDetail(comandaId, tx);
+        return { comanda, reaberta: wasClosed };
       },
       { maxWait: 20000, timeout: 20000 }
     );
 
-    return NextResponse.json({ comanda });
+    return NextResponse.json({
+      comanda: result.comanda,
+      reaberta: result.reaberta,
+    });
   } catch (error) {
     if (error instanceof EstornoError) {
       return NextResponse.json(

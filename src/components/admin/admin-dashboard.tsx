@@ -97,6 +97,9 @@ export function AdminDashboard({
   const [menuOpen, setMenuOpen] = React.useState(false);
   const [mobileComandaDetailOpen, setMobileComandaDetailOpen] =
     React.useState(false);
+  const [focusComandaId, setFocusComandaId] = React.useState<string | null>(
+    null
+  );
   const [balcaoModalOpen, setBalcaoModalOpen] = React.useState(false);
   const [balcaoRefreshKey, setBalcaoRefreshKey] = React.useState(0);
   const [balcaoToast, setBalcaoToast] = React.useState<string | null>(null);
@@ -581,20 +584,37 @@ export function AdminDashboard({
       {tab === "garcom" && (
         <GarcomTab
           onOrderCreated={() => {
-            setOpenComandasCount((c) => c);
-            fetch("/api/admin/comandas?status=ABERTA", { cache: "no-store" })
-              .then(async (r) => {
-                if (!r.ok) return;
-                const d = (await r.json()) as { comandas: Array<{ id: string }> };
-                setOpenComandasCount(d.comandas.length);
+            Promise.all([
+              fetch("/api/admin/comandas?status=ABERTA", { cache: "no-store" }),
+              fetch("/api/admin/pedidos?abertos=true", { cache: "no-store" }),
+            ])
+              .then(async ([comRes, pedRes]) => {
+                if (comRes.ok) {
+                  const d = (await comRes.json()) as {
+                    comandas: Array<{ id: string }>;
+                  };
+                  setOpenComandasCount(d.comandas.length);
+                }
+                if (pedRes.ok) {
+                  const p = (await pedRes.json()) as {
+                    pedidos: Array<{ id: string }>;
+                  };
+                  setOpenOrdersCount(p.pedidos.length);
+                }
               })
               .catch(() => {});
+          }}
+          onOpenComanda={(comandaId) => {
+            setFocusComandaId(comandaId);
+            handleTabChange("comandas");
           }}
         />
       )}
       {tab === "comandas" && (
         <ComandasTab
           role={role}
+          initialSelectedId={focusComandaId}
+          onConsumeInitialSelectedId={() => setFocusComandaId(null)}
           onOpenCountChange={setOpenComandasCount}
           onMobileDetailOpenChange={setMobileComandaDetailOpen}
         />

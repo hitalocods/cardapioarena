@@ -27,6 +27,7 @@ import {
   formatCurrency,
   parseCurrencyToCentavos,
 } from "@/lib/format";
+import { generateIdempotencyKey } from "@/lib/utils";
 
 const RECEBIDO_POR_STORAGE_KEY = "ahb_recebido_por_v1";
 
@@ -318,7 +319,7 @@ export function BalcaoVendaModal({
     setSubmitting(true);
     setError(null);
     if (!idempotencyKeyRef.current) {
-      idempotencyKeyRef.current = crypto.randomUUID();
+      idempotencyKeyRef.current = generateIdempotencyKey();
     }
 
     try {

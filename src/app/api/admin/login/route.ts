@@ -12,7 +12,7 @@ import {
 import { getClientIp } from "@/lib/ip";
 
 const loginSchema = z.object({
-  password: z.string().min(1, "Informe a senha."),
+  password: z.string().trim().min(1, "Informe a senha."),
 });
 
 export async function POST(request: Request) {

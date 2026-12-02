@@ -16,12 +16,12 @@ function getSessionSecret(): string | null {
 }
 
 function getAdminPassword(): string | null {
-  const password = process.env.ADMIN_PASSWORD;
+  const password = process.env.ADMIN_PASSWORD?.trim();
   return password && password.length > 0 ? password : null;
 }
 
 function getAtendentePassword(): string | null {
-  const password = process.env.ATENDENTE_PASSWORD;
+  const password = process.env.ATENDENTE_PASSWORD?.trim();
   return password && password.length > 0 ? password : null;
 }
 
@@ -38,14 +38,17 @@ function constantTimeEqual(a: string, b: string): boolean {
 export function resolveAdminRoleByPassword(
   inputPassword: string
 ): AdminRole | null {
+  const normalized = inputPassword.trim();
+  if (!normalized) return null;
+
   const donoExpected = getAdminPassword();
   const atendenteExpected = getAtendentePassword();
 
   const matchesDono = donoExpected
-    ? constantTimeEqual(inputPassword, donoExpected)
+    ? constantTimeEqual(normalized, donoExpected)
     : false;
   const matchesAtendente = atendenteExpected
-    ? constantTimeEqual(inputPassword, atendenteExpected)
+    ? constantTimeEqual(normalized, atendenteExpected)
     : false;
 
   if (matchesDono) return "DONO";

@@ -624,6 +624,10 @@ export function AdminDashboard({
           role={role}
           refreshKey={balcaoRefreshKey}
           onNewSaleClick={() => setBalcaoModalOpen(true)}
+          onOpenConta={(comandaId) => {
+            setFocusComandaId(comandaId);
+            handleTabChange("comandas");
+          }}
         />
       )}
       {role === "DONO" && tab === "estoque" && (
@@ -667,15 +671,28 @@ export function AdminDashboard({
       <BalcaoVendaModal
         open={balcaoModalOpen}
         onOpenChange={setBalcaoModalOpen}
-        onSuccess={(venda) => {
+        onSuccess={(venda, opts) => {
           setBalcaoRefreshKey((k) => k + 1);
-          setBalcaoToast(
-            `Venda de balcão #${venda.numero} registrada!${
-              venda.status === "RECEBIDO"
-                ? " Enviada para a fila da cozinha."
-                : ""
-            }`
-          );
+          if (opts?.pagarDepois) {
+            fetch("/api/admin/comandas?status=ABERTA", { cache: "no-store" })
+              .then(async (r) => {
+                if (!r.ok) return;
+                const d = (await r.json()) as { comandas: Array<{ id: string }> };
+                setOpenComandasCount(d.comandas.length);
+              })
+              .catch(() => {});
+            setBalcaoToast(
+              `Conta de ${venda.nomeCliente} (#${venda.numero}) atualizada em Contas em aberto! Só entra no caixa quando for paga.`
+            );
+          } else {
+            setBalcaoToast(
+              `Venda de balcão #${venda.numero} registrada!${
+                venda.status === "RECEBIDO"
+                  ? " Enviada para a fila da cozinha."
+                  : ""
+              }`
+            );
+          }
         }}
       />
     </div>

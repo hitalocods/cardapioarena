@@ -5,6 +5,7 @@ import type { FormaPagamento } from "@prisma/client";
 import {
   Banknote,
   Check,
+  Clock,
   CreditCard,
   Loader2,
   Minus,
@@ -15,6 +16,7 @@ import {
   Trash2,
 } from "lucide-react";
 import type { BalcaoVendaDTO } from "@/app/api/admin/balcao/vendas/route";
+import type { ComandaDetailDTO } from "@/lib/comandas";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
 import { Dialog } from "@/components/ui/dialog";
@@ -55,6 +57,15 @@ function FormaIcon({ forma }: { forma: FormaPagamento }) {
   return <CreditCard className="h-4 w-4" />;
 }
 
+function normalizeNameKey(value: string): string {
+  return value
+    .trim()
+    .toLowerCase()
+    .normalize("NFD")
+    .replace(/[\u0300-\u036f]/g, "")
+    .replace(/\s+/g, " ");
+}
+
 export function BalcaoVendaModal({
   open,
   onOpenChange,
@@ -62,13 +73,23 @@ export function BalcaoVendaModal({
 }: {
   open: boolean;
   onOpenChange: (open: boolean) => void;
-  onSuccess?: (venda: BalcaoVendaDTO) => void;
+  onSuccess?: (venda: BalcaoVendaDTO, opts?: { pagarDepois?: boolean }) => void;
 }) {
   const [produtos, setProdutos] = React.useState<CatalogProduto[]>([]);
+  const [contasAbertas, setContasAbertas] = React.useState<ComandaDetailDTO[]>(
+    []
+  );
   const [loadingProdutos, setLoadingProdutos] = React.useState(false);
   const [busca, setBusca] = React.useState("");
   const [categoria, setCategoria] = React.useState("Todos");
   const [cart, setCart] = React.useState<Record<string, number>>({});
+  const [pagarDepois, setPagarDepois] = React.useState(false);
+  const [contaDestinoMode, setContaDestinoMode] = React.useState<
+    "existente" | "nova" | null
+  >(null);
+  const [selectedContaId, setSelectedContaId] = React.useState<string | null>(
+    null
+  );
   const [nomeCliente, setNomeCliente] = React.useState("");
   const [observacao, setObservacao] = React.useState("");
   const [enviarCozinha, setEnviarCozinha] = React.useState(false);
@@ -100,6 +121,9 @@ export function BalcaoVendaModal({
       setBusca("");
       setCategoria("Todos");
       setCart({});
+      setPagarDepois(false);
+      setContaDestinoMode(null);
+      setSelectedContaId(null);
       setNomeCliente("");
       setObservacao("");
       setEnviarCozinha(false);
@@ -120,16 +144,25 @@ export function BalcaoVendaModal({
       }
     }, 0);
 
-    fetch("/api/admin/garcom/catalogo", { cache: "no-store" })
-      .then(async (res) => {
+    Promise.all([
+      fetch("/api/admin/garcom/catalogo", { cache: "no-store" }),
+      fetch("/api/admin/balcao/contas", { cache: "no-store" }),
+    ])
+      .then(async ([catRes, contasRes]) => {
         if (!active) return;
-        if (!res.ok) {
+        if (!catRes.ok) {
           setError("Não foi possível carregar o catálogo.");
           return;
         }
-        const data = (await res.json()) as { produtos: CatalogProduto[] };
+        const data = (await catRes.json()) as { produtos: CatalogProduto[] };
         if (active) {
           setProdutos(data.produtos.filter((p) => p.ativo));
+        }
+        if (contasRes.ok) {
+          const cData = (await contasRes.json()) as {
+            contas: ComandaDetailDTO[];
+          };
+          if (active) setContasAbertas(cData.contas);
         }
       })
       .catch(() => {
@@ -213,15 +246,42 @@ export function BalcaoVendaModal({
 
   const diferenca = totalVenda - totalAlocado;
 
+  const matchingContas = React.useMemo(() => {
+    const key = normalizeNameKey(nomeCliente);
+    if (key.length < 2) return [];
+    return contasAbertas.filter(
+      (c) => c.clienteNome && normalizeNameKey(c.clienteNome) === key
+    );
+  }, [contasAbertas, nomeCliente]);
+
   const canSubmit = React.useMemo(() => {
     if (submitting || selectedItems.length === 0 || totalVenda <= 0) {
       return false;
+    }
+    if (pagarDepois) {
+      if (nomeCliente.trim().length < 2) return false;
+      if (matchingContas.length > 0) {
+        if (contaDestinoMode === null) return false;
+        if (contaDestinoMode === "existente" && !selectedContaId) return false;
+      }
+      return true;
     }
     if (diferenca !== 0) return false;
     return effectivePagamentos.every(
       (p) => p.forma !== null && p.valorCentavos > 0
     );
-  }, [diferenca, effectivePagamentos, selectedItems.length, submitting, totalVenda]);
+  }, [
+    contaDestinoMode,
+    diferenca,
+    effectivePagamentos,
+    matchingContas.length,
+    nomeCliente,
+    pagarDepois,
+    selectedContaId,
+    selectedItems.length,
+    submitting,
+    totalVenda,
+  ]);
 
   const resetIdempotency = () => {
     idempotencyKeyRef.current = null;
@@ -331,15 +391,25 @@ export function BalcaoVendaModal({
           nomeCliente: nomeCliente.trim() || null,
           observacao: observacao.trim() || null,
           enviarCozinha,
-          recebidoPor: recebidoPor.trim() || null,
+          recebidoPor: pagarDepois ? null : recebidoPor.trim() || null,
+          pagarDepois,
+          ...(pagarDepois &&
+          contaDestinoMode === "existente" &&
+          selectedContaId
+            ? { comandaIdExistente: selectedContaId }
+            : {}),
           itens: selectedItems.map((i) => ({
             produtoId: i.produto.id,
             quantidade: i.quantidade,
           })),
-          pagamentos: effectivePagamentos.map((p) => ({
-            forma: p.forma,
-            valor: p.valorCentavos,
-          })),
+          ...(pagarDepois
+            ? {}
+            : {
+                pagamentos: effectivePagamentos.map((p) => ({
+                  forma: p.forma,
+                  valor: p.valorCentavos,
+                })),
+              }),
         }),
       });
 
@@ -350,7 +420,7 @@ export function BalcaoVendaModal({
         return;
       }
 
-      onSuccess?.(data.venda as BalcaoVendaDTO);
+      onSuccess?.(data.venda as BalcaoVendaDTO, { pagarDepois });
       onOpenChange(false);
     } catch {
       setError("Falha de conexão. Clique novamente para tentar de novo.");
@@ -485,6 +555,9 @@ export function BalcaoVendaModal({
                         <div className="flex flex-wrap items-center gap-2 text-xs text-[var(--muted-foreground)]">
                           <span className="font-extrabold text-[var(--brand-primary-strong)]">
                             {formatCurrency(prod.preco)}
+                            {prod.categoria.trim().toLowerCase() === "quadras"
+                              ? "/h"
+                              : ""}
                           </span>
                           {prod.controlaEstoque && (
                             <span>
@@ -556,186 +629,308 @@ export function BalcaoVendaModal({
           </div>
         )}
 
-        {/* Pagamentos (forma obrigatória, permite múltiplas formas) */}
+        {/* Modo de registro: Pagar agora vs Pagar depois */}
         <div className="flex flex-col gap-2.5 rounded-2xl border border-[var(--border)] bg-[var(--surface-subtle)] p-3.5">
-          <div className="flex flex-wrap items-center justify-between gap-2">
-            <Label className="text-sm font-extrabold">
-              Forma(s) de pagamento{" "}
-              <span className="text-[var(--destructive)]">*</span>
-            </Label>
-            {totalVenda > 0 && (
-              <Button
-                type="button"
-                variant="outline"
-                size="sm"
-                onClick={handleAddPagamento}
-              >
-                <Plus className="h-3.5 w-3.5" />
-                Adicionar outra forma
-              </Button>
-            )}
+          <div className="grid grid-cols-2 gap-2">
+            <button
+              type="button"
+              onClick={() => {
+                resetIdempotency();
+                setPagarDepois(false);
+                setContaDestinoMode(null);
+                setSelectedContaId(null);
+              }}
+              className={`flex min-h-11 items-center justify-center gap-1.5 rounded-xl border px-3 py-2 text-xs font-extrabold transition cursor-pointer ${
+                !pagarDepois
+                  ? "border-[var(--brand-primary-strong)] bg-[var(--brand-primary)] text-[var(--brand-primary-foreground)] shadow-xs"
+                  : "border-[var(--border)] bg-white text-[var(--foreground)]"
+              }`}
+            >
+              <Check className="h-4 w-4" />
+              Pagar agora
+            </button>
+
+            <button
+              type="button"
+              onClick={() => {
+                resetIdempotency();
+                setPagarDepois(true);
+              }}
+              className={`flex min-h-11 items-center justify-center gap-1.5 rounded-xl border px-3 py-2 text-xs font-extrabold transition cursor-pointer ${
+                pagarDepois
+                  ? "border-amber-500 bg-[var(--status-preparando-bg)] text-[var(--status-preparando-fg)] shadow-xs"
+                  : "border-[var(--border)] bg-white text-[var(--foreground)]"
+              }`}
+            >
+              <Clock className="h-4 w-4" />
+              Pagar depois
+            </button>
           </div>
 
-          {effectivePagamentos.map((pag, idx) => {
-            const recebidoCentavos = parseCurrencyToCentavos(
-              pag.dinheiroRecebidoInput
-            );
-            return (
-              <div
-                key={pag.id}
-                className="flex flex-col gap-2 rounded-2xl border border-[var(--border)] bg-white p-3"
-              >
-                <div className="flex items-center justify-between gap-2">
-                  <span className="text-xs font-bold text-[var(--muted-foreground)]">
-                    Pagamento {idx + 1}
-                  </span>
-                  {effectivePagamentos.length > 1 && (
-                    <button
-                      type="button"
-                      onClick={() => handleRemovePagamento(pag.id)}
-                      className="inline-flex items-center gap-1 text-xs font-semibold text-[var(--destructive)] hover:underline cursor-pointer"
-                    >
-                      <Trash2 className="h-3.5 w-3.5" />
-                      Remover
-                    </button>
-                  )}
-                </div>
+          {pagarDepois ? (
+            <div className="flex flex-col gap-3 rounded-2xl border border-amber-300 bg-white p-3.5">
+              <div className="rounded-xl bg-[var(--status-preparando-bg)] px-3 py-2 text-xs font-bold text-[var(--status-preparando-fg)]">
+                Deixar na conta · O estoque baixa na hora, mas o valor{" "}
+                <strong>não entra no financeiro</strong> até ser pago.
+              </div>
 
-                <div className="grid grid-cols-2 gap-1.5">
-                  {FORMAS_PAGAMENTO_ORDEM.map((forma) => {
-                    const active = pag.forma === forma;
+              <div className="flex flex-col gap-1.5">
+                <Label htmlFor="balcao-cliente-fiado">
+                  Nome do cliente{" "}
+                  <span className="text-[var(--destructive)]">*</span>
+                </Label>
+                <Input
+                  id="balcao-cliente-fiado"
+                  placeholder="Ex: Marcelo"
+                  value={nomeCliente}
+                  onChange={(e) => {
+                    setNomeCliente(e.target.value);
+                    setContaDestinoMode(null);
+                    setSelectedContaId(null);
+                    resetIdempotency();
+                  }}
+                />
+              </div>
+
+              {matchingContas.length > 0 && (
+                <div className="flex flex-col gap-2 rounded-xl border border-amber-300 bg-amber-50/70 p-3">
+                  <p className="text-xs font-extrabold text-amber-900">
+                    Já existe {matchingContas.length === 1 ? "uma conta aberta" : `${matchingContas.length} contas abertas`} com esse nome. Escolha como lançar:
+                  </p>
+
+                  {matchingContas.map((c) => {
+                    const active =
+                      contaDestinoMode === "existente" &&
+                      selectedContaId === c.id;
                     return (
                       <button
-                        key={forma}
+                        key={c.id}
                         type="button"
                         onClick={() => {
                           resetIdempotency();
-                          setPagamentos((prev) =>
-                            prev.map((item) =>
-                              item.id === pag.id ? { ...item, forma } : item
-                            )
-                          );
+                          setContaDestinoMode("existente");
+                          setSelectedContaId(c.id);
                         }}
-                        className={`flex min-h-11 items-center justify-center gap-1.5 rounded-xl border px-2.5 py-2 text-xs font-bold transition cursor-pointer ${
+                        className={`flex items-center justify-between gap-2 rounded-xl border px-3 py-2 text-left text-xs font-bold transition cursor-pointer ${
                           active
-                            ? "border-[var(--brand-primary-strong)] bg-[var(--brand-primary)] text-[var(--brand-primary-foreground)]"
-                            : "border-[var(--border)] bg-white text-[var(--foreground)] hover:bg-[var(--surface-subtle)]"
+                            ? "border-[var(--brand-primary-strong)] bg-[var(--brand-primary-soft)] text-[var(--brand-primary-foreground)]"
+                            : "border-[var(--border)] bg-white text-[var(--foreground)]"
                         }`}
                       >
-                        <FormaIcon forma={forma} />
-                        {FORMA_PAGAMENTO_LABELS[forma]}
+                        <span>
+                          Adicionar na conta existente de{" "}
+                          <strong>{c.clienteNome}</strong>
+                        </span>
+                        <span>Saldo: {formatCurrency(c.saldo)}</span>
                       </button>
                     );
                   })}
-                </div>
 
-                <div className="flex flex-col gap-1">
-                  <Label htmlFor={`balcao-valor-${pag.id}`} className="text-xs">
-                    Valor desta forma (R$)
-                  </Label>
-                  <Input
-                    id={`balcao-valor-${pag.id}`}
-                    inputMode="decimal"
-                    placeholder="0,00"
-                    value={pag.displayValorInput}
-                    onChange={(e) => {
-                      const val = e.target.value;
+                  <button
+                    type="button"
+                    onClick={() => {
                       resetIdempotency();
-                      setPagamentos((prev) =>
-                        prev.map((item) =>
-                          item.id === pag.id
-                            ? { ...item, valorInput: val, valorEdited: true }
-                            : item
-                        )
-                      );
+                      setContaDestinoMode("nova");
+                      setSelectedContaId(null);
                     }}
-                  />
+                    className={`flex items-center justify-center rounded-xl border px-3 py-2 text-xs font-bold transition cursor-pointer ${
+                      contaDestinoMode === "nova"
+                        ? "border-[var(--brand-primary-strong)] bg-[var(--brand-primary)] text-[var(--brand-primary-foreground)]"
+                        : "border-dashed border-[var(--border)] bg-white text-[var(--foreground)]"
+                    }`}
+                  >
+                    + Criar nova conta separada para {nomeCliente.trim()}
+                  </button>
                 </div>
-
-                {pag.forma === "DINHEIRO" && (
-                  <div className="rounded-xl bg-[var(--brand-primary-soft)]/50 p-2.5">
-                    <Label
-                      htmlFor={`balcao-dinheiro-${pag.id}`}
-                      className="text-xs"
-                    >
-                      Valor recebido em dinheiro (opcional — só para troco)
-                    </Label>
-                    <Input
-                      id={`balcao-dinheiro-${pag.id}`}
-                      inputMode="decimal"
-                      placeholder="Ex: 50,00"
-                      className="mt-1 bg-white"
-                      value={pag.dinheiroRecebidoInput}
-                      onChange={(e) => {
-                        const val = e.target.value;
-                        setPagamentos((prev) =>
-                          prev.map((item) =>
-                            item.id === pag.id
-                              ? { ...item, dinheiroRecebidoInput: val }
-                              : item
-                          )
-                        );
-                      }}
-                    />
-                    {recebidoCentavos !== null && pag.valorCentavos > 0 && (
-                      <p className="mt-1 text-xs font-bold">
-                        {recebidoCentavos >= pag.valorCentavos ? (
-                          <span className="text-[var(--brand-primary-strong)]">
-                            Troco:{" "}
-                            {formatCurrency(
-                              recebidoCentavos - pag.valorCentavos
-                            )}
-                          </span>
-                        ) : (
-                          <span className="text-[var(--destructive)]">
-                            Falta:{" "}
-                            {formatCurrency(
-                              pag.valorCentavos - recebidoCentavos
-                            )}
-                          </span>
-                        )}
-                      </p>
-                    )}
-                  </div>
+              )}
+            </div>
+          ) : (
+            <>
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <Label className="text-sm font-extrabold">
+                  Forma(s) de pagamento{" "}
+                  <span className="text-[var(--destructive)]">*</span>
+                </Label>
+                {totalVenda > 0 && (
+                  <Button
+                    type="button"
+                    variant="outline"
+                    size="sm"
+                    onClick={handleAddPagamento}
+                  >
+                    <Plus className="h-3.5 w-3.5" />
+                    Adicionar outra forma
+                  </Button>
                 )}
               </div>
-            );
-          })}
 
-          {totalVenda > 0 && diferenca !== 0 && (
-            <p className="text-xs font-bold text-[var(--destructive)]">
-              {diferenca > 0
-                ? `Faltam ${formatCurrency(diferenca)} para completar o total da venda.`
-                : `Os pagamentos excedem o total em ${formatCurrency(Math.abs(diferenca))}.`}
-            </p>
+              {effectivePagamentos.map((pag, idx) => {
+                const recebidoCentavos = parseCurrencyToCentavos(
+                  pag.dinheiroRecebidoInput
+                );
+                return (
+                  <div
+                    key={pag.id}
+                    className="flex flex-col gap-2 rounded-2xl border border-[var(--border)] bg-white p-3"
+                  >
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="text-xs font-bold text-[var(--muted-foreground)]">
+                        Pagamento {idx + 1}
+                      </span>
+                      {effectivePagamentos.length > 1 && (
+                        <button
+                          type="button"
+                          onClick={() => handleRemovePagamento(pag.id)}
+                          className="inline-flex items-center gap-1 text-xs font-semibold text-[var(--destructive)] hover:underline cursor-pointer"
+                        >
+                          <Trash2 className="h-3.5 w-3.5" />
+                          Remover
+                        </button>
+                      )}
+                    </div>
+
+                    <div className="grid grid-cols-2 gap-1.5">
+                      {FORMAS_PAGAMENTO_ORDEM.map((forma) => {
+                        const active = pag.forma === forma;
+                        return (
+                          <button
+                            key={forma}
+                            type="button"
+                            onClick={() => {
+                              resetIdempotency();
+                              setPagamentos((prev) =>
+                                prev.map((item) =>
+                                  item.id === pag.id ? { ...item, forma } : item
+                                )
+                              );
+                            }}
+                            className={`flex min-h-11 items-center justify-center gap-1.5 rounded-xl border px-2.5 py-2 text-xs font-bold transition cursor-pointer ${
+                              active
+                                ? "border-[var(--brand-primary-strong)] bg-[var(--brand-primary)] text-[var(--brand-primary-foreground)]"
+                                : "border-[var(--border)] bg-white text-[var(--foreground)] hover:bg-[var(--surface-subtle)]"
+                            }`}
+                          >
+                            <FormaIcon forma={forma} />
+                            {FORMA_PAGAMENTO_LABELS[forma]}
+                          </button>
+                        );
+                      })}
+                    </div>
+
+                    <div className="flex flex-col gap-1">
+                      <Label
+                        htmlFor={`balcao-valor-${pag.id}`}
+                        className="text-xs"
+                      >
+                        Valor desta forma (R$)
+                      </Label>
+                      <Input
+                        id={`balcao-valor-${pag.id}`}
+                        inputMode="decimal"
+                        placeholder="0,00"
+                        value={pag.displayValorInput}
+                        onChange={(e) => {
+                          const val = e.target.value;
+                          resetIdempotency();
+                          setPagamentos((prev) =>
+                            prev.map((item) =>
+                              item.id === pag.id
+                                ? { ...item, valorInput: val, valorEdited: true }
+                                : item
+                            )
+                          );
+                        }}
+                      />
+                    </div>
+
+                    {pag.forma === "DINHEIRO" && (
+                      <div className="rounded-xl bg-[var(--brand-primary-soft)]/50 p-2.5">
+                        <Label
+                          htmlFor={`balcao-dinheiro-${pag.id}`}
+                          className="text-xs"
+                        >
+                          Valor recebido em dinheiro (opcional — só para troco)
+                        </Label>
+                        <Input
+                          id={`balcao-dinheiro-${pag.id}`}
+                          inputMode="decimal"
+                          placeholder="Ex: 50,00"
+                          className="mt-1 bg-white"
+                          value={pag.dinheiroRecebidoInput}
+                          onChange={(e) => {
+                            const val = e.target.value;
+                            setPagamentos((prev) =>
+                              prev.map((item) =>
+                                item.id === pag.id
+                                  ? { ...item, dinheiroRecebidoInput: val }
+                                  : item
+                              )
+                            );
+                          }}
+                        />
+                        {recebidoCentavos !== null && pag.valorCentavos > 0 && (
+                          <p className="mt-1 text-xs font-bold">
+                            {recebidoCentavos >= pag.valorCentavos ? (
+                              <span className="text-[var(--brand-primary-strong)]">
+                                Troco:{" "}
+                                {formatCurrency(
+                                  recebidoCentavos - pag.valorCentavos
+                                )}
+                              </span>
+                            ) : (
+                              <span className="text-[var(--destructive)]">
+                                Falta:{" "}
+                                {formatCurrency(
+                                  pag.valorCentavos - recebidoCentavos
+                                )}
+                              </span>
+                            )}
+                          </p>
+                        )}
+                      </div>
+                    )}
+                  </div>
+                );
+              })}
+
+              {totalVenda > 0 && diferenca !== 0 && (
+                <p className="text-xs font-bold text-[var(--destructive)]">
+                  {diferenca > 0
+                    ? `Faltam ${formatCurrency(diferenca)} para completar o total da venda.`
+                    : `Os pagamentos excedem o total em ${formatCurrency(Math.abs(diferenca))}.`}
+                </p>
+              )}
+            </>
           )}
         </div>
 
         {/* Opções da venda */}
-        <div className="grid gap-3 sm:grid-cols-2">
-          <div className="flex flex-col gap-1.5">
-            <Label htmlFor="balcao-cliente">Nome do cliente (opcional)</Label>
-            <Input
-              id="balcao-cliente"
-              placeholder="Ex: Carlos / Balcão"
-              value={nomeCliente}
-              onChange={(e) => {
-                setNomeCliente(e.target.value);
-                resetIdempotency();
-              }}
-            />
-          </div>
+        {!pagarDepois && (
+          <div className="grid gap-3 sm:grid-cols-2">
+            <div className="flex flex-col gap-1.5">
+              <Label htmlFor="balcao-cliente">Nome do cliente (opcional)</Label>
+              <Input
+                id="balcao-cliente"
+                placeholder="Ex: Carlos / Balcão"
+                value={nomeCliente}
+                onChange={(e) => {
+                  setNomeCliente(e.target.value);
+                  resetIdempotency();
+                }}
+              />
+            </div>
 
-          <div className="flex flex-col gap-1.5">
-            <Label htmlFor="balcao-recebido-por">Recebido por (opcional)</Label>
-            <Input
-              id="balcao-recebido-por"
-              placeholder="Nome de quem cobrou"
-              value={recebidoPor}
-              onChange={(e) => handleRecebidoPorChange(e.target.value)}
-            />
+            <div className="flex flex-col gap-1.5">
+              <Label htmlFor="balcao-recebido-por">Recebido por (opcional)</Label>
+              <Input
+                id="balcao-recebido-por"
+                placeholder="Nome de quem cobrou"
+                value={recebidoPor}
+                onChange={(e) => handleRecebidoPorChange(e.target.value)}
+              />
+            </div>
           </div>
-        </div>
+        )}
 
         <div className="flex flex-col gap-1.5">
           <Label htmlFor="balcao-obs">Observação (opcional)</Label>

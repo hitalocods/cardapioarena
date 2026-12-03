@@ -24,6 +24,7 @@ export interface LockedComandaRow {
   id: string;
   tipo: ComandaTipo;
   mesaNumero: number | null;
+  clienteNome: string | null;
   status: ComandaStatus;
   mesaAberta: number | null;
   abertaEm: Date;
@@ -36,6 +37,10 @@ export interface LockedComandaRow {
 
 export interface ComandaItemDTO {
   id: string;
+  itemIds: string[];
+  produtoId: string | null;
+  produtoCategoria: string | null;
+  observacao: string | null;
   pedidoId: string;
   pedidoNumero: number;
   pedidoOrigem: PedidoOrigem;
@@ -98,6 +103,7 @@ export interface ComandaSummaryDTO {
   id: string;
   tipo: ComandaTipo;
   mesaNumero: number | null;
+  clienteNome: string | null;
   status: ComandaStatus;
   abertaEm: string;
   fechadaEm: string | null;
@@ -118,10 +124,15 @@ export interface ComandaDetailDTO extends ComandaSummaryDTO {
   pagamentos: ComandaPagamentoDTO[];
 }
 
+export type ComandaItemWithProduto = ItemPedido & {
+  produto?: { categoria: string } | null;
+};
+
 export type ComandaWithRelations = {
   id: string;
   tipo: ComandaTipo;
   mesaNumero: number | null;
+  clienteNome: string | null;
   status: ComandaStatus;
   mesaAberta: number | null;
   abertaEm: Date;
@@ -130,7 +141,7 @@ export type ComandaWithRelations = {
   pediuContaEm: Date | null;
   pediuContaDetalhes: string | null;
   motivoFechamentoPendente: string | null;
-  pedidos: Array<Pedido & { itens: ItemPedido[] }>;
+  pedidos: Array<Pedido & { itens: ComandaItemWithProduto[] }>;
   pagamentos: Array<
     Pagamento & {
       _count?: { itens: number };
@@ -249,7 +260,10 @@ export async function reconcileSettledComandaIfNeeded(
 ): Promise<boolean> {
   return db.$transaction(async (tx) => {
     const locked = await lockComandaForUpdate(tx, comandaId);
-    if (!locked || locked.status !== "ABERTA" || locked.tipo !== "MESA") {
+    if (!locked || locked.status !== "ABERTA") {
+      return false;
+    }
+    if (locked.tipo !== "MESA" && locked.clienteNome === null) {
       return false;
     }
 
@@ -295,6 +309,7 @@ export async function lockComandaForUpdate(
       "id",
       "tipo",
       "mesaNumero",
+      "clienteNome",
       "status",
       "mesaAberta",
       "abertaEm",
@@ -360,6 +375,7 @@ export function buildComandaSummaryDTO(
     id: comanda.id,
     tipo: comanda.tipo,
     mesaNumero: comanda.mesaNumero,
+    clienteNome: comanda.clienteNome,
     status: comanda.status,
     abertaEm: comanda.abertaEm.toISOString(),
     fechadaEm: comanda.fechadaEm ? comanda.fechadaEm.toISOString() : null,
@@ -387,6 +403,7 @@ export function buildComandaDetailDTO(
       nome: string;
       latestCreatedAt: number;
       itens: ComandaItemDTO[];
+      unpaidGroups: Map<string, ComandaItemDTO>;
       subtotal: number;
       valorPago: number;
       valorPendente: number;
@@ -406,6 +423,7 @@ export function buildComandaDetailDTO(
       nome: pedido.nomeCliente,
       latestCreatedAt: pedido.createdAt.getTime(),
       itens: [],
+      unpaidGroups: new Map<string, ComandaItemDTO>(),
       subtotal: 0,
       valorPago: 0,
       valorPendente: 0,
@@ -416,25 +434,72 @@ export function buildComandaDetailDTO(
       entry.latestCreatedAt = pedido.createdAt.getTime();
     }
 
+    const pedidoObs = pedido.observacao?.trim() || null;
+
     for (const item of pedido.itens) {
       const subtotal = item.precoSnapshot * item.quantidade;
       const isPaid = item.pagamentoId !== null;
+      const produtoCategoria = item.produto?.categoria ?? null;
 
-      entry.itens.push({
-        id: item.id,
-        pedidoId: pedido.id,
-        pedidoNumero: pedido.numero,
-        pedidoOrigem: pedido.origem,
-        lancadoPor: pedido.lancadoPor,
-        pedidoStatus: pedido.status,
-        nomeSnapshot: item.nomeSnapshot,
-        precoSnapshot: item.precoSnapshot,
-        quantidade: item.quantidade,
-        subtotal,
-        pagamentoId: item.pagamentoId,
-        pago: isPaid,
-        createdAt: pedido.createdAt.toISOString(),
-      });
+      if (isPaid) {
+        entry.itens.push({
+          id: item.id,
+          itemIds: [item.id],
+          produtoId: item.produtoId,
+          produtoCategoria,
+          observacao: pedidoObs,
+          pedidoId: pedido.id,
+          pedidoNumero: pedido.numero,
+          pedidoOrigem: pedido.origem,
+          lancadoPor: pedido.lancadoPor,
+          pedidoStatus: pedido.status,
+          nomeSnapshot: item.nomeSnapshot,
+          precoSnapshot: item.precoSnapshot,
+          quantidade: item.quantidade,
+          subtotal,
+          pagamentoId: item.pagamentoId,
+          pago: true,
+          createdAt: pedido.createdAt.toISOString(),
+        });
+      } else {
+        const groupKey = `${
+          item.produtoId ?? `snap:${item.nomeSnapshot}`
+        }|${item.precoSnapshot}|${pedidoObs ?? ""}`;
+        const grouped = entry.unpaidGroups.get(groupKey);
+        if (grouped) {
+          grouped.quantidade += item.quantidade;
+          grouped.subtotal += subtotal;
+          grouped.itemIds.push(item.id);
+          grouped.pedidoId = pedido.id;
+          grouped.pedidoNumero = pedido.numero;
+          grouped.pedidoOrigem = pedido.origem;
+          grouped.lancadoPor = pedido.lancadoPor ?? grouped.lancadoPor;
+          grouped.pedidoStatus = pedido.status;
+          grouped.createdAt = pedido.createdAt.toISOString();
+        } else {
+          const dto: ComandaItemDTO = {
+            id: item.id,
+            itemIds: [item.id],
+            produtoId: item.produtoId,
+            produtoCategoria,
+            observacao: pedidoObs,
+            pedidoId: pedido.id,
+            pedidoNumero: pedido.numero,
+            pedidoOrigem: pedido.origem,
+            lancadoPor: pedido.lancadoPor,
+            pedidoStatus: pedido.status,
+            nomeSnapshot: item.nomeSnapshot,
+            precoSnapshot: item.precoSnapshot,
+            quantidade: item.quantidade,
+            subtotal,
+            pagamentoId: null,
+            pago: false,
+            createdAt: pedido.createdAt.toISOString(),
+          };
+          entry.unpaidGroups.set(groupKey, dto);
+          entry.itens.push(dto);
+        }
+      }
 
       entry.subtotal += subtotal;
       if (isPaid) {
@@ -518,6 +583,11 @@ export async function loadComandaDetail(
         include: {
           itens: {
             orderBy: { id: "asc" },
+            include: {
+              produto: {
+                select: { categoria: true },
+              },
+            },
           },
         },
       },

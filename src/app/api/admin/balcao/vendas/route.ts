@@ -3,6 +3,8 @@ import { AdminPerfil, FormaPagamento, PedidoStatus, Prisma } from "@prisma/clien
 import { z } from "zod";
 import { db } from "@/lib/db";
 import { requireRole } from "@/lib/auth";
+import { loadComandaDetail, lockComandaForUpdate } from "@/lib/comandas";
+import { buildGarcomPessoaKey } from "@/lib/phone";
 import { sendNewOrderPush } from "@/lib/push";
 
 export interface BalcaoVendaDTO {
@@ -60,36 +62,56 @@ function getPeriodStartSP(periodo: PeriodoFiltro): Date | null {
   return null;
 }
 
-const createBalcaoSchema = z.object({
-  idempotencyKey: z.string().trim().min(8).max(128),
-  nomeCliente: z.string().trim().max(80).optional().nullable(),
-  observacao: z.string().trim().max(300).optional().nullable(),
-  enviarCozinha: z.boolean().optional().default(false),
-  recebidoPor: z.string().trim().max(80).optional().nullable(),
-  itens: z
-    .array(
-      z.object({
-        produtoId: z.string().trim().min(1),
-        quantidade: z.number().int().min(1).max(100),
-      })
-    )
-    .min(1, "Adicione ao menos um item na venda.")
-    .max(60, "Quantidade máxima de itens excedida."),
-  pagamentos: z
-    .array(
-      z.object({
-        forma: z.nativeEnum(FormaPagamento, {
-          error: "Escolha a forma de pagamento.",
-        }),
-        valor: z
-          .number()
-          .int("Valor inválido.")
-          .positive("O valor de cada pagamento deve ser maior que zero."),
-      })
-    )
-    .min(1, "Informe ao menos uma forma de pagamento.")
-    .max(10, "Máximo de 10 formas de pagamento por venda."),
-});
+const createBalcaoSchema = z
+  .object({
+    idempotencyKey: z.string().trim().min(8).max(128),
+    nomeCliente: z.string().trim().max(80).optional().nullable(),
+    observacao: z.string().trim().max(300).optional().nullable(),
+    enviarCozinha: z.boolean().optional().default(false),
+    recebidoPor: z.string().trim().max(80).optional().nullable(),
+    pagarDepois: z.boolean().optional().default(false),
+    comandaIdExistente: z.string().trim().min(1).optional().nullable(),
+    itens: z
+      .array(
+        z.object({
+          produtoId: z.string().trim().min(1),
+          quantidade: z.number().int().min(1).max(100),
+        })
+      )
+      .min(1, "Adicione ao menos um item na venda.")
+      .max(60, "Quantidade máxima de itens excedida."),
+    pagamentos: z
+      .array(
+        z.object({
+          forma: z.nativeEnum(FormaPagamento, {
+            error: "Escolha a forma de pagamento.",
+          }),
+          valor: z
+            .number()
+            .int("Valor inválido.")
+            .positive("O valor de cada pagamento deve ser maior que zero."),
+        })
+      )
+      .max(10, "Máximo de 10 formas de pagamento por venda.")
+      .optional(),
+  })
+  .superRefine((val, ctx) => {
+    if (val.pagarDepois) {
+      if (!val.nomeCliente || val.nomeCliente.trim().length < 2) {
+        ctx.addIssue({
+          code: z.ZodIssueCode.custom,
+          message: "Informe o nome do cliente para deixar na conta.",
+          path: ["nomeCliente"],
+        });
+      }
+    } else if (!val.pagamentos || val.pagamentos.length === 0) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        message: "Informe ao menos uma forma de pagamento.",
+        path: ["pagamentos"],
+      });
+    }
+  });
 
 class OutOfStockError extends Error {
   itens: Array<{ produtoId: string; nome: string }>;
@@ -226,6 +248,9 @@ export async function GET(request: Request) {
     const comandas = await db.comanda.findMany({
       where: {
         tipo: "BALCAO",
+        status: "FECHADA",
+        clienteNome: null,
+        arquivada: false,
         ...(inicioPeriodo ? { createdAt: { gte: inicioPeriodo } } : {}),
       },
       orderBy: { createdAt: "desc" },
@@ -281,9 +306,11 @@ export async function POST(request: Request) {
   }
 
   const data = parsed.data;
+  const pagarDepois = data.pagarDepois === true;
   const nomeCliente = data.nomeCliente?.trim() || "Balcão";
   const observacao = data.observacao?.trim() || null;
   const recebidoPor = data.recebidoPor?.trim() || null;
+  const pagamentosList = data.pagamentos ?? [];
 
   // Agrega itens repetidos por produtoId e ordena para prevenir deadlocks
   const aggregatedMap = new Map<string, number>();
@@ -302,8 +329,9 @@ export async function POST(request: Request) {
     // Caminho rápido de idempotência
     const existingFast = await findExistingVendaByKey(data.idempotencyKey);
     if (existingFast) {
+      const comanda = await loadComandaDetail(existingFast.comandaId);
       return NextResponse.json(
-        { venda: existingFast },
+        { venda: existingFast, comanda },
         { status: 200 }
       );
     }
@@ -321,9 +349,11 @@ export async function POST(request: Request) {
         });
 
         if (existingInside && existingInside.comanda) {
+          const comanda = await loadComandaDetail(existingInside.comanda.id, tx);
           return {
             created: false,
             pedidoForPush: existingInside,
+            comanda,
             venda: toBalcaoVendaDTO({
               id: existingInside.comanda.id,
               pedidos: [existingInside],
@@ -365,15 +395,39 @@ export async function POST(request: Request) {
           };
         });
 
-        const totalPagamentos = data.pagamentos.reduce(
-          (acc, pag) => acc + pag.valor,
-          0
-        );
-        if (totalPagamentos !== totalCentavos) {
-          throw new BalcaoValidationError(
-            400,
-            "O total dos pagamentos deve ser exatamente igual ao total da venda."
+        if (!pagarDepois) {
+          const totalPagamentos = pagamentosList.reduce(
+            (acc, pag) => acc + pag.valor,
+            0
           );
+          if (totalPagamentos !== totalCentavos) {
+            throw new BalcaoValidationError(
+              400,
+              "O total dos pagamentos deve ser exatamente igual ao total da venda."
+            );
+          }
+        }
+
+        let targetComandaId: string;
+        let contaClienteNome: string = nomeCliente;
+        if (pagarDepois && data.comandaIdExistente) {
+          const lockedExisting = await lockComandaForUpdate(
+            tx,
+            data.comandaIdExistente
+          );
+          if (
+            !lockedExisting ||
+            lockedExisting.tipo !== "BALCAO" ||
+            lockedExisting.status !== "ABERTA" ||
+            !lockedExisting.clienteNome
+          ) {
+            throw new BalcaoValidationError(
+              409,
+              "A conta selecionada não está mais aberta. Escolha outra ou crie uma nova conta."
+            );
+          }
+          targetComandaId = lockedExisting.id;
+          contaClienteNome = lockedExisting.clienteNome;
         }
 
         // Desconto atômico de estoque ordenado por produtoId
@@ -402,6 +456,56 @@ export async function POST(request: Request) {
         }
 
         const now = new Date();
+        if (pagarDepois) {
+          if (!data.comandaIdExistente) {
+            const novaComanda = await tx.comanda.create({
+              data: {
+                tipo: "BALCAO",
+                mesaNumero: null,
+                mesaAberta: null,
+                clienteNome: contaClienteNome,
+                status: "ABERTA",
+                abertaEm: now,
+                pediuConta: false,
+              },
+            });
+            targetComandaId = novaComanda.id;
+          }
+
+          const pedido = await tx.pedido.create({
+            data: {
+              idempotencyKey: data.idempotencyKey,
+              comandaId: targetComandaId!,
+              origem: "BALCAO",
+              mesaNumero: null,
+              nomeCliente: contaClienteNome,
+              telefone: buildGarcomPessoaKey(contaClienteNome),
+              observacao,
+              status: data.enviarCozinha ? "RECEBIDO" : "ENTREGUE",
+              total: totalCentavos,
+              ip: "balcao",
+              itens: {
+                create: orderItemsData,
+              },
+            },
+            include: {
+              itens: { orderBy: { id: "asc" } },
+            },
+          });
+
+          const comandaDetail = await loadComandaDetail(targetComandaId!, tx);
+          return {
+            created: true,
+            pedidoForPush: pedido,
+            comanda: comandaDetail,
+            venda: toBalcaoVendaDTO({
+              id: targetComandaId!,
+              pedidos: [pedido],
+              pagamentos: [],
+            }),
+          };
+        }
+
         const comanda = await tx.comanda.create({
           data: {
             tipo: "BALCAO",
@@ -436,8 +540,8 @@ export async function POST(request: Request) {
         });
 
         const pagamentosCriados = [];
-        for (let idx = 0; idx < data.pagamentos.length; idx += 1) {
-          const pag = data.pagamentos[idx]!;
+        for (let idx = 0; idx < pagamentosList.length; idx += 1) {
+          const pag = pagamentosList[idx]!;
           const createdPag = await tx.pagamento.create({
             data: {
               comandaId: comanda.id,
@@ -462,6 +566,7 @@ export async function POST(request: Request) {
         return {
           created: true,
           pedidoForPush: pedido,
+          comanda: null,
           venda: toBalcaoVendaDTO({
             id: comanda.id,
             pedidos: [pedido],
@@ -479,7 +584,7 @@ export async function POST(request: Request) {
     }
 
     return NextResponse.json(
-      { venda: txResult.venda },
+      { venda: txResult.venda, comanda: txResult.comanda },
       { status: txResult.created ? 201 : 200 }
     );
   } catch (error) {

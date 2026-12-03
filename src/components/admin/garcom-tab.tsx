@@ -757,6 +757,9 @@ export function GarcomTab({
                             <p className="text-xs text-[var(--muted-foreground)]">
                               <strong className="text-sm font-extrabold text-[var(--brand-primary-strong)]">
                                 {formatCurrency(prod.preco)}
+                                {prod.categoria.trim().toLowerCase() === "quadras"
+                                  ? "/h"
+                                  : ""}
                               </strong>
                               {prod.controlaEstoque && (
                                 <span> · Estoque: {prod.estoque}</span>

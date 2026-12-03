@@ -72,6 +72,8 @@ interface ResumoData {
   vendasBalcaoCount: number;
   comandasFechadas: number;
   comandasAbertas: number;
+  contasAbertasCount?: number;
+  valorContasAbertas?: number;
   estornos: Array<{
     id: string;
     comandaId: string;
@@ -304,18 +306,19 @@ export function ResumoTab({
             <div className="glass-card p-5">
               <div className="flex items-center justify-between">
                 <p className="text-xs font-bold uppercase tracking-wider text-[var(--muted-foreground)]">
-                  Faturamento
+                  Volume vendido (pedidos)
                 </p>
                 <DollarSign className="h-4 w-4 text-[var(--brand-primary-strong)]" />
               </div>
               <p className="mt-2 text-2xl font-black text-[var(--brand-primary-strong)] sm:text-3xl">
                 {formatCurrency(data.totalValor)}
               </p>
-              {data.cancelados > 0 && (
-                <p className="mt-1 text-xs text-[var(--muted-foreground)]">
-                  {formatCurrency(data.valorCancelado)} cancelados
-                </p>
-              )}
+              <p className="mt-1 text-xs text-[var(--muted-foreground)]">
+                Pedidos válidos (inclui contas a receber)
+                {data.cancelados > 0
+                  ? ` · ${formatCurrency(data.valorCancelado)} cancelados`
+                  : ""}
+              </p>
             </div>
 
             <div className="glass-card p-5">
@@ -367,11 +370,18 @@ export function ResumoTab({
           {/* Caixa por forma de pagamento (Mesas x Balcão) */}
           <div className="glass-card flex flex-col gap-4 p-5">
             <div className="flex flex-wrap items-center justify-between gap-2">
-              <div className="flex items-center gap-2">
-                <Wallet className="h-5 w-5 text-[var(--brand-primary-strong)]" />
-                <h3 className="text-lg font-bold text-[var(--foreground)]">
-                  Caixa do período (Mesas × Balcão)
-                </h3>
+              <div>
+                <div className="flex items-center gap-2">
+                  <Wallet className="h-5 w-5 text-[var(--brand-primary-strong)]" />
+                  <h3 className="text-lg font-bold text-[var(--foreground)]">
+                    Recebido / Caixa do período (pagamentos ativos)
+                  </h3>
+                </div>
+                <p className="mt-0.5 text-xs text-[var(--muted-foreground)]">
+                  Entra no caixa somente quando o pagamento é recebido (na data do
+                  pagamento). Vendas &ldquo;Pagar depois&rdquo; não entram aqui
+                  até serem pagas.
+                </p>
               </div>
               <div className="flex flex-wrap items-center gap-2">
                 <Badge variant="default">
@@ -383,6 +393,12 @@ export function ResumoTab({
                 {data.comandasAbertas > 0 && (
                   <Badge variant="warning">
                     {data.comandasAbertas} mesa(s) aberta(s)
+                  </Badge>
+                )}
+                {(data.contasAbertasCount ?? 0) > 0 && (
+                  <Badge variant="warning">
+                    {data.contasAbertasCount} conta(s) a receber (
+                    {formatCurrency(data.valorContasAbertas ?? 0)})
                   </Badge>
                 )}
               </div>

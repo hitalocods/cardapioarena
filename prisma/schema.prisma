@@ -82,7 +82,9 @@ model Comanda {
   id                       String        @id @default(cuid())
   tipo                     ComandaTipo   @default(MESA)
   mesaNumero               Int?
+  clienteNome              String?
   status                   ComandaStatus @default(ABERTA)
+  arquivada                Boolean       @default(false)
   mesaAberta               Int?          @unique
   abertaEm                 DateTime      @default(now())
   fechadaEm                DateTime?
@@ -98,6 +100,7 @@ model Comanda {
 
   @@index([status])
   @@index([tipo, status])
+  @@index([arquivada, tipo, status])
   @@index([mesaNumero, status])
 }
 

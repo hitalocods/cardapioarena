@@ -50,15 +50,17 @@ export async function POST(
         if (!locked) {
           throw new EstornoError(404, "Comanda não encontrada.");
         }
-        if (locked.tipo !== "MESA") {
+        const isContaFiado =
+          locked.tipo === "BALCAO" && locked.clienteNome !== null;
+        if (locked.tipo !== "MESA" && !isContaFiado) {
           throw new EstornoError(
             409,
-            "Para cancelar uma venda de balcão, use a aba Balcão."
+            "Para cancelar uma venda paga à vista do balcão, use a aba Balcão."
           );
         }
 
         const wasClosed = locked.status === "FECHADA";
-        if (wasClosed && locked.mesaNumero !== null) {
+        if (wasClosed && locked.tipo === "MESA" && locked.mesaNumero !== null) {
           const otherOpen = await tx.comanda.findFirst({
             where: {
               mesaAberta: locked.mesaNumero,
@@ -105,7 +107,7 @@ export async function POST(
             where: { id: comandaId },
             data: {
               status: "ABERTA",
-              mesaAberta: locked.mesaNumero,
+              mesaAberta: locked.tipo === "MESA" ? locked.mesaNumero : null,
               fechadaEm: null,
               motivoFechamentoPendente: null,
             },

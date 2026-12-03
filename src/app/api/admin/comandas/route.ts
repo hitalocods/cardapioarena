@@ -13,14 +13,31 @@ export async function GET(request: Request) {
 
   const { searchParams } = new URL(request.url);
   const rawStatus = searchParams.get("status");
+  const rawTipo = searchParams.get("tipo");
   const status: ComandaStatus =
     rawStatus === ComandaStatus.FECHADA
       ? ComandaStatus.FECHADA
       : ComandaStatus.ABERTA;
 
+  const tipoFilter =
+    rawTipo === "MESA"
+      ? { tipo: "MESA" as const }
+      : rawTipo === "CONTA"
+      ? { tipo: "BALCAO" as const, clienteNome: { not: null } }
+      : {
+          OR: [
+            { tipo: "MESA" as const },
+            { tipo: "BALCAO" as const, clienteNome: { not: null } },
+          ],
+        };
+
   try {
     const comandas = await db.comanda.findMany({
-      where: { status, tipo: "MESA" },
+      where: {
+        status,
+        arquivada: false,
+        ...tipoFilter,
+      },
       orderBy:
         status === ComandaStatus.ABERTA
           ? [{ pediuConta: "desc" }, { abertaEm: "asc" }]
@@ -29,7 +46,11 @@ export async function GET(request: Request) {
       include: {
         pedidos: {
           include: {
-            itens: true,
+            itens: {
+              include: {
+                produto: { select: { categoria: true } },
+              },
+            },
           },
         },
         pagamentos: true,

@@ -13,14 +13,18 @@ import {
   Clock,
   CreditCard,
   DollarSign,
+  Edit3,
   Loader2,
   Lock,
+  Minus,
+  Plus,
   Printer,
   QrCode,
   ReceiptText,
   RefreshCw,
   RotateCcw,
   Split,
+  Trash2,
   Users,
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
@@ -30,7 +34,11 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Textarea } from "@/components/ui/textarea";
 import type { AdminRole } from "@/lib/auth";
-import type { ComandaDetailDTO, ComandaSummaryDTO } from "@/lib/comandas";
+import type {
+  ComandaDetailDTO,
+  ComandaItemDTO,
+  ComandaSummaryDTO,
+} from "@/lib/comandas";
 import { LiveStatusBar } from "@/components/admin/live-status-bar";
 import { useWakeLock } from "@/hooks/use-wake-lock";
 import {
@@ -67,6 +75,24 @@ function FormaIcon({ forma }: { forma: FormaPagamento }) {
   if (forma === "PIX") return <QrCode className="h-4 w-4" />;
   if (forma === "DINHEIRO") return <Banknote className="h-4 w-4" />;
   return <CreditCard className="h-4 w-4" />;
+}
+
+function formatComandaLabel(c: {
+  mesaNumero: number | null;
+  clienteNome?: string | null;
+}): string {
+  if (c.mesaNumero !== null) return `Mesa ${c.mesaNumero}`;
+  if (c.clienteNome) return `Conta · ${c.clienteNome}`;
+  return "Balcão";
+}
+
+function formatComandaBadgeTitle(c: {
+  mesaNumero: number | null;
+  clienteNome?: string | null;
+}): string {
+  if (c.mesaNumero !== null) return `MESA ${c.mesaNumero}`;
+  if (c.clienteNome) return `CONTA · ${c.clienteNome}`;
+  return "BALCÃO";
 }
 
 export function ComandasTab({
@@ -154,6 +180,29 @@ export function ComandasTab({
   const [fecharError, setFecharError] = React.useState<string | null>(null);
   const [submittingFechar, setSubmittingFechar] = React.useState(false);
 
+  // Edição / exclusão de itens e ajuste de preço de quadra
+  const [itemBusyKey, setItemBusyKey] = React.useState<string | null>(null);
+  const [deleteItemTarget, setDeleteItemTarget] = React.useState<{
+    nome: string;
+    itemIds: string[];
+    quantidade: number;
+  } | null>(null);
+  const [quadraPriceTarget, setQuadraPriceTarget] = React.useState<{
+    nome: string;
+    itemIds: string[];
+    precoAtual: number;
+  } | null>(null);
+  const [quadraPriceInput, setQuadraPriceInput] = React.useState("");
+  const [quadraPriceError, setQuadraPriceError] = React.useState<string | null>(
+    null
+  );
+
+  // Atalho de divisão por N pessoas dentro do pagamento parcial (VALOR_LIVRE)
+  const [cotaSplitPessoas, setCotaSplitPessoas] = React.useState("4");
+  const [cotaSplitBase, setCotaSplitBase] = React.useState<"saldo" | "total">(
+    "saldo"
+  );
+
   React.useEffect(() => {
     const timer = window.setTimeout(() => {
       setNowMs(Date.now());
@@ -233,7 +282,7 @@ export function ComandasTab({
       // Remove da seleção itens que já tenham sido pagos
       const validUnpaid = new Set(
         data.comanda.pessoas.flatMap((p) =>
-          p.itens.filter((i) => !i.pago).map((i) => i.id)
+          p.itens.filter((i) => !i.pago).flatMap((i) => i.itemIds)
         )
       );
       setSelectedItemIds((prev) => prev.filter((itemId) => validUnpaid.has(itemId)));
@@ -305,7 +354,9 @@ export function ComandasTab({
     if (mode.type === "PESSOA") {
       setPayPagador(mode.nome);
     } else if (mode.type === "SALDO_TOTAL") {
-      setPayPagador("Saldo total da mesa");
+      setPayPagador(
+        detail ? `Saldo total (${formatComandaLabel(detail)})` : "Saldo total"
+      );
     } else {
       setPayPagador("");
     }
@@ -314,6 +365,8 @@ export function ComandasTab({
       setPayValorLivreInput(
         detail && detail.saldo > 0 ? formatCentavosInput(detail.saldo) : ""
       );
+      setCotaSplitPessoas("2");
+      setCotaSplitBase("saldo");
     } else {
       setPayValorLivreInput("");
     }
@@ -346,12 +399,14 @@ export function ComandasTab({
     );
   };
 
-  const toggleItemSelection = (itemId: string) => {
-    setSelectedItemIds((prev) =>
-      prev.includes(itemId)
-        ? prev.filter((id) => id !== itemId)
-        : [...prev, itemId]
-    );
+  const toggleItemSelection = (itemIds: string[]) => {
+    setSelectedItemIds((prev) => {
+      const allSelected = itemIds.every((id) => prev.includes(id));
+      if (allSelected) {
+        return prev.filter((id) => !itemIds.includes(id));
+      }
+      return Array.from(new Set([...prev, ...itemIds]));
+    });
   };
 
   const selectedItemsTotal = React.useMemo(() => {
@@ -360,12 +415,26 @@ export function ComandasTab({
     let sum = 0;
     for (const pessoa of detail.pessoas) {
       for (const item of pessoa.itens) {
-        if (picked.has(item.id) && !item.pago) {
+        if (!item.pago && item.itemIds.some((id) => picked.has(id))) {
           sum += item.subtotal;
         }
       }
     }
     return sum;
+  }, [detail, selectedItemIds]);
+
+  const selectedItemsRowCount = React.useMemo(() => {
+    if (!detail || selectedItemIds.length === 0) return 0;
+    const picked = new Set(selectedItemIds);
+    let count = 0;
+    for (const pessoa of detail.pessoas) {
+      for (const item of pessoa.itens) {
+        if (!item.pago && item.itemIds.some((id) => picked.has(id))) {
+          count += 1;
+        }
+      }
+    }
+    return count;
   }, [detail, selectedItemIds]);
 
   const divisaoCount = React.useMemo(() => {
@@ -504,7 +573,11 @@ export function ComandasTab({
       }
 
       const updatedComanda = data.comanda as ComandaDetailDTO | undefined;
-      const mesaNumeroClosed = updatedComanda?.mesaNumero ?? detail.mesaNumero;
+      const comandaLabelClosed = updatedComanda
+        ? formatComandaLabel(updatedComanda)
+        : detail
+        ? formatComandaLabel(detail)
+        : "Comanda";
       const closedNow =
         Boolean(data.autoFechada) || updatedComanda?.status === "FECHADA";
 
@@ -516,7 +589,7 @@ export function ComandasTab({
         setSelectedId(null);
         setDetail(null);
         setFeedback(
-          `Pagamento registrado! Comanda da Mesa ${mesaNumeroClosed} quitada e fechada automaticamente.`
+          `Pagamento registrado! ${comandaLabelClosed} quitada e fechada automaticamente.`
         );
       } else if (updatedComanda) {
         setDetail(updatedComanda);
@@ -570,9 +643,9 @@ export function ComandasTab({
       setEstornoMotivo("");
       setFeedback(
         data.reaberta
-          ? `Pagamento estornado e comanda da Mesa ${
-              updatedComanda?.mesaNumero ?? detail.mesaNumero
-            } reaberta.`
+          ? `Pagamento estornado e ${formatComandaLabel(
+              updatedComanda ?? detail
+            )} reaberta.`
           : "Pagamento estornado e itens liberados novamente."
       );
       await fetchList(data.reaberta ? "ABERTA" : statusFilter, false);
@@ -580,6 +653,135 @@ export function ComandasTab({
       setEstornoError("Erro de conexão ao estornar pagamento.");
     } finally {
       setSubmittingEstorno(false);
+    }
+  };
+
+  const applyItemMutationResult = async (
+    updatedComanda: ComandaDetailDTO | undefined,
+    successMessage: string
+  ) => {
+    if (!updatedComanda) return;
+    if (updatedComanda.status === "FECHADA" && statusFilter === "ABERTA") {
+      setSelectedId(null);
+      setDetail(null);
+      setSelectedItemIds([]);
+      setFeedback(
+        `${successMessage} Comanda ficou vazia e foi encerrada automaticamente.`
+      );
+    } else {
+      setDetail(updatedComanda);
+      setFeedback(successMessage);
+    }
+    await fetchList(statusFilter, false);
+  };
+
+  const handleItemDelta = async (item: ComandaItemDTO, delta: 1 | -1) => {
+    if (!detail || detail.status !== "ABERTA" || item.pago || itemBusyKey) {
+      return;
+    }
+    if (delta === -1 && item.quantidade <= 1) {
+      setDeleteItemTarget({
+        nome: item.nomeSnapshot,
+        itemIds: item.itemIds,
+        quantidade: item.quantidade,
+      });
+      return;
+    }
+
+    setItemBusyKey(item.id);
+    setError(null);
+    setFeedback(null);
+    try {
+      const res = await fetch(`/api/admin/comandas/${detail.id}/itens`, {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ itemIds: item.itemIds, delta }),
+      });
+      const data = await res.json();
+      if (!res.ok) {
+        setError(data.error ?? "Não foi possível atualizar a quantidade.");
+        return;
+      }
+      await applyItemMutationResult(
+        data.comanda as ComandaDetailDTO | undefined,
+        delta === 1
+          ? `Adicionada +1 unidade de ${item.nomeSnapshot}.`
+          : `Removida 1 unidade de ${item.nomeSnapshot}.`
+      );
+    } catch {
+      setError("Erro de conexão ao atualizar item.");
+    } finally {
+      setItemBusyKey(null);
+    }
+  };
+
+  const handleConfirmDeleteItem = async () => {
+    if (!detail || !deleteItemTarget || itemBusyKey) return;
+    setItemBusyKey(deleteItemTarget.itemIds[0] ?? "del");
+    setError(null);
+    setFeedback(null);
+    try {
+      const res = await fetch(`/api/admin/comandas/${detail.id}/itens`, {
+        method: "DELETE",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ itemIds: deleteItemTarget.itemIds }),
+      });
+      const data = await res.json();
+      if (!res.ok) {
+        setError(data.error ?? "Não foi possível excluir o item.");
+        setDeleteItemTarget(null);
+        return;
+      }
+      const removedName = deleteItemTarget.nome;
+      setDeleteItemTarget(null);
+      await applyItemMutationResult(
+        data.comanda as ComandaDetailDTO | undefined,
+        `Item "${removedName}" removido da comanda.`
+      );
+    } catch {
+      setError("Erro de conexão ao excluir item.");
+    } finally {
+      setItemBusyKey(null);
+    }
+  };
+
+  const handleConfirmQuadraPrice = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!detail || !quadraPriceTarget || itemBusyKey) return;
+    const centavos = parseCurrencyToCentavos(quadraPriceInput);
+    if (centavos === null || centavos < 0) {
+      setQuadraPriceError("Informe um valor válido por hora (ex: 55,00).");
+      return;
+    }
+
+    setItemBusyKey(quadraPriceTarget.itemIds[0] ?? "quadra");
+    setQuadraPriceError(null);
+    try {
+      const res = await fetch(`/api/admin/comandas/${detail.id}/itens`, {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          itemIds: quadraPriceTarget.itemIds,
+          precoUnitario: centavos,
+        }),
+      });
+      const data = await res.json();
+      if (!res.ok) {
+        setQuadraPriceError(data.error ?? "Não foi possível ajustar o preço.");
+        return;
+      }
+      const targetName = quadraPriceTarget.nome;
+      setQuadraPriceTarget(null);
+      await applyItemMutationResult(
+        data.comanda as ComandaDetailDTO | undefined,
+        `Valor/h de ${targetName} atualizado neste lançamento para ${formatCurrency(
+          centavos
+        )}.`
+      );
+    } catch {
+      setQuadraPriceError("Erro de conexão ao ajustar preço.");
+    } finally {
+      setItemBusyKey(null);
     }
   };
 
@@ -630,13 +832,13 @@ export function ComandasTab({
         return;
       }
 
-      const mesaFechada = detail.mesaNumero;
+      const labelFechada = formatComandaLabel(detail);
       setFecharOpen(false);
       setSelectedId(null);
       setDetail(null);
       setSelectedItemIds([]);
       setFeedback(
-        `Comanda da Mesa ${mesaFechada} fechada. O próximo pedido abrirá uma nova comanda.`
+        `${labelFechada} fechada. O próximo pedido abrirá uma nova comanda.`
       );
       await fetchList(statusFilter, true);
     } catch {
@@ -763,9 +965,7 @@ export function ComandasTab({
                     <div className="flex flex-wrap items-start justify-between gap-2">
                       <div className="min-w-0">
                         <span className="inline-flex items-center rounded-2xl bg-[var(--brand-primary)] px-3.5 py-1 text-lg font-black text-[var(--brand-primary-foreground)]">
-                          {comanda.mesaNumero !== null
-                            ? `MESA ${comanda.mesaNumero}`
-                            : "BALCÃO"}
+                          {formatComandaBadgeTitle(comanda)}
                         </span>
                         <div className="mt-2 flex flex-wrap items-center gap-2 text-xs font-semibold text-[var(--muted-foreground)]">
                           <span className="inline-flex items-center gap-1">
@@ -795,10 +995,14 @@ export function ComandasTab({
                             ? `Conta · ${comanda.pediuContaDetalhes}`
                             : "Pediu conta"}
                         </Badge>
+                      ) : comanda.status === "ABERTA" &&
+                        comanda.pago > 0 &&
+                        comanda.saldo > 0 ? (
+                        <Badge variant="warning">Parcialmente paga</Badge>
                       ) : comanda.status === "ABERTA" && comanda.saldo > 0 ? (
-                        <Badge variant="warning">Não pago</Badge>
-                      ) : comanda.status === "FECHADA" && comanda.saldo === 0 ? (
-                        <Badge variant="default">Quitada</Badge>
+                        <Badge variant="warning">Aberta · Não pago</Badge>
+                      ) : comanda.status === "FECHADA" && comanda.saldo <= 0 ? (
+                        <Badge variant="default">Paga</Badge>
                       ) : comanda.status === "FECHADA" && comanda.saldo > 0 ? (
                         <Badge variant="destructive">Fechada c/ saldo</Badge>
                       ) : null}
@@ -868,16 +1072,30 @@ export function ComandasTab({
                   {detail && (
                     <div className="flex flex-wrap items-center gap-2">
                       <span className="inline-flex items-center rounded-2xl bg-[var(--brand-primary)] px-3 py-1 text-base font-black text-[var(--brand-primary-foreground)] sm:text-lg">
-                        {detail.mesaNumero !== null
-                          ? `MESA ${detail.mesaNumero}`
-                          : "BALCÃO"}
+                        {formatComandaBadgeTitle(detail)}
                       </span>
                       <Badge
                         variant={
-                          detail.status === "ABERTA" ? "default" : "outline"
+                          detail.status === "FECHADA" && detail.saldo <= 0
+                            ? "default"
+                            : detail.status === "ABERTA" &&
+                              detail.pago > 0 &&
+                              detail.saldo > 0
+                            ? "warning"
+                            : detail.status === "ABERTA"
+                            ? "outline"
+                            : "destructive"
                         }
                       >
-                        {detail.status === "ABERTA" ? "Aberta" : "Fechada"}
+                        {detail.status === "FECHADA" && detail.saldo <= 0
+                          ? "Paga"
+                          : detail.status === "ABERTA" &&
+                            detail.pago > 0 &&
+                            detail.saldo > 0
+                          ? "Parcialmente paga"
+                          : detail.status === "ABERTA"
+                          ? "Aberta"
+                          : "Fechada"}
                       </Badge>
                       {detail.pediuConta && detail.status === "ABERTA" && (
                         <Badge variant="warning" className="animate-pulse">
@@ -1050,17 +1268,17 @@ export function ComandasTab({
                                   openPayModal({
                                     type: "ITENS",
                                     itemIds: selectedItemIds,
-                                    label: `${selectedItemIds.length} ite${
-                                      selectedItemIds.length === 1 ? "m" : "ns"
+                                    label: `${selectedItemsRowCount} ite${
+                                      selectedItemsRowCount === 1 ? "m" : "ns"
                                     } selecionado${
-                                      selectedItemIds.length === 1 ? "" : "s"
+                                      selectedItemsRowCount === 1 ? "" : "s"
                                     }`,
                                     valor: selectedItemsTotal,
                                   })
                                 }
                               >
                                 <Check className="h-4 w-4" />
-                                Pagar selecionados ({selectedItemIds.length} ·{" "}
+                                Pagar selecionados ({selectedItemsRowCount} ·{" "}
                                 {formatCurrency(selectedItemsTotal)})
                               </Button>
 
@@ -1229,17 +1447,27 @@ export function ComandasTab({
 
                                 <ul className="flex flex-col gap-1.5">
                                   {pessoa.itens.map((item) => {
-                                    const checked = selectedItemIds.includes(
-                                      item.id
+                                    const checked = item.itemIds.every((id) =>
+                                      selectedItemIds.includes(id)
                                     );
                                     const selectable =
                                       detail.status === "ABERTA" &&
                                       !item.pago &&
                                       detail.saldo > 0;
+                                    const canEditItem =
+                                      detail.status === "ABERTA" && !item.pago;
+                                    const isQuadra =
+                                      item.produtoCategoria
+                                        ?.trim()
+                                        .toLowerCase() === "quadras";
+                                    const isRowBusy =
+                                      itemBusyKey !== null &&
+                                      item.itemIds.includes(itemBusyKey);
+
                                     return (
                                       <li
                                         key={item.id}
-                                        className={`flex items-start justify-between gap-3 rounded-2xl border px-3 py-2.5 text-sm ${
+                                        className={`flex flex-wrap items-center justify-between gap-2.5 rounded-2xl border px-3 py-2.5 text-sm ${
                                           item.pago
                                             ? "border-[var(--border)] bg-white/40 opacity-75"
                                             : checked
@@ -1259,52 +1487,132 @@ export function ComandasTab({
                                               type="checkbox"
                                               checked={checked}
                                               onChange={() =>
-                                                toggleItemSelection(item.id)
+                                                toggleItemSelection(
+                                                  item.itemIds
+                                                )
                                               }
                                               className="mt-0.5 h-5 w-5 shrink-0 rounded accent-[var(--brand-primary-strong)]"
                                             />
                                           ) : (
                                             <CheckCircle2 className="mt-0.5 h-4 w-4 shrink-0 text-[var(--brand-primary-strong)]" />
                                           )}
-                                            <span className="min-w-0 break-words font-semibold text-[var(--foreground)]">
-                                              <span className="mr-1.5 font-black text-[var(--brand-primary-strong)]">
-                                                {item.quantidade}x
-                                              </span>
-                                              {item.nomeSnapshot}
-                                              {item.pedidoOrigem === "GARCOM" && (
-                                                <span className="ml-1.5 inline-flex items-center rounded-full bg-[var(--brand-primary-soft)] px-2 py-0.5 text-[10px] font-bold text-[var(--brand-primary-foreground)]">
-                                                  Manual
-                                                  {item.lancadoPor
-                                                    ? ` · ${item.lancadoPor}`
-                                                    : ""}
-                                                </span>
-                                              )}
-                                              <span className="ml-1.5 hidden text-xs font-normal text-[var(--muted-foreground)] sm:inline">
-                                                · #{item.pedidoNumero} (
-                                                {
-                                                  PEDIDO_STATUS_LABELS[
-                                                    item.pedidoStatus
-                                                  ]
-                                                }
-                                                )
-                                              </span>
+                                          <span className="min-w-0 break-words font-semibold text-[var(--foreground)]">
+                                            <span className="mr-1.5 font-black text-[var(--brand-primary-strong)]">
+                                              {item.quantidade}
+                                              {isQuadra ? "h" : "x"}
                                             </span>
-                                          </label>
+                                            {item.nomeSnapshot}
+                                            <span className="ml-1.5 text-xs font-normal text-[var(--muted-foreground)]">
+                                              ({formatCurrency(item.precoSnapshot)}
+                                              {isQuadra ? "/h" : ""})
+                                            </span>
+                                            {item.pedidoOrigem === "GARCOM" && (
+                                              <span className="ml-1.5 inline-flex items-center rounded-full bg-[var(--brand-primary-soft)] px-2 py-0.5 text-[10px] font-bold text-[var(--brand-primary-foreground)]">
+                                                Manual
+                                                {item.lancadoPor
+                                                  ? ` · ${item.lancadoPor}`
+                                                  : ""}
+                                              </span>
+                                            )}
+                                            <span className="ml-1.5 hidden text-xs font-normal text-[var(--muted-foreground)] sm:inline">
+                                              · #{item.pedidoNumero} (
+                                              {
+                                                PEDIDO_STATUS_LABELS[
+                                                  item.pedidoStatus
+                                                ]
+                                              }
+                                              )
+                                            </span>
+                                          </span>
+                                        </label>
 
-                                          <div className="flex shrink-0 items-center gap-2">
-                                            <span
-                                              className={`rounded-full px-2 py-0.5 text-[11px] font-extrabold ${
-                                                item.pago
-                                                  ? "bg-[var(--status-pronto-bg)] text-[var(--status-pronto-fg)]"
-                                                  : "bg-[var(--status-preparando-bg)] text-[var(--status-preparando-fg)]"
-                                              }`}
+                                        <div className="flex shrink-0 flex-wrap items-center gap-1.5">
+                                          {canEditItem && (
+                                            <div className="inline-flex items-center gap-1 rounded-full border border-[var(--border)] bg-white px-1 py-0.5">
+                                              <button
+                                                type="button"
+                                                disabled={isRowBusy}
+                                                onClick={() =>
+                                                  void handleItemDelta(item, -1)
+                                                }
+                                                aria-label={`Diminuir quantidade de ${item.nomeSnapshot}`}
+                                                className="inline-flex h-8 w-8 items-center justify-center rounded-full text-[var(--foreground)] hover:bg-[var(--surface-subtle)] disabled:opacity-40 cursor-pointer"
+                                              >
+                                                <Minus className="h-3.5 w-3.5" />
+                                              </button>
+                                              <span className="min-w-5 text-center text-xs font-black">
+                                                {item.quantidade}
+                                              </span>
+                                              <button
+                                                type="button"
+                                                disabled={isRowBusy}
+                                                onClick={() =>
+                                                  void handleItemDelta(item, 1)
+                                                }
+                                                aria-label={`Aumentar quantidade de ${item.nomeSnapshot}`}
+                                                className="inline-flex h-8 w-8 items-center justify-center rounded-full text-[var(--foreground)] hover:bg-[var(--surface-subtle)] disabled:opacity-40 cursor-pointer"
+                                              >
+                                                <Plus className="h-3.5 w-3.5" />
+                                              </button>
+                                            </div>
+                                          )}
+
+                                          {canEditItem && isQuadra && (
+                                            <button
+                                              type="button"
+                                              disabled={isRowBusy}
+                                              onClick={() => {
+                                                setQuadraPriceError(null);
+                                                setQuadraPriceInput(
+                                                  formatCentavosInput(
+                                                    item.precoSnapshot
+                                                  )
+                                                );
+                                                setQuadraPriceTarget({
+                                                  nome: item.nomeSnapshot,
+                                                  itemIds: item.itemIds,
+                                                  precoAtual: item.precoSnapshot,
+                                                });
+                                              }}
+                                              title="Ajustar preço/hora só neste lançamento"
+                                              className="inline-flex h-8 items-center gap-1 rounded-full border border-[var(--border)] bg-white px-2 text-[11px] font-bold text-[var(--foreground)] hover:bg-[var(--surface-subtle)] cursor-pointer"
                                             >
-                                              {item.pago ? "Pago" : "Não pago"}
-                                            </span>
-                                            <span className="font-extrabold text-[var(--foreground)]">
-                                              {formatCurrency(item.subtotal)}
-                                            </span>
-                                          </div>
+                                              <Edit3 className="h-3 w-3" />
+                                              R$/h
+                                            </button>
+                                          )}
+
+                                          {canEditItem && (
+                                            <button
+                                              type="button"
+                                              disabled={isRowBusy}
+                                              onClick={() =>
+                                                setDeleteItemTarget({
+                                                  nome: item.nomeSnapshot,
+                                                  itemIds: item.itemIds,
+                                                  quantidade: item.quantidade,
+                                                })
+                                              }
+                                              aria-label={`Excluir ${item.nomeSnapshot}`}
+                                              className="inline-flex h-8 w-8 items-center justify-center rounded-full border border-[var(--destructive)]/30 bg-white text-[var(--destructive)] hover:bg-[var(--status-cancelado-bg)] disabled:opacity-40 cursor-pointer"
+                                            >
+                                              <Trash2 className="h-3.5 w-3.5" />
+                                            </button>
+                                          )}
+
+                                          <span
+                                            className={`rounded-full px-2 py-0.5 text-[11px] font-extrabold ${
+                                              item.pago
+                                                ? "bg-[var(--status-pronto-bg)] text-[var(--status-pronto-fg)]"
+                                                : "bg-[var(--status-preparando-bg)] text-[var(--status-preparando-fg)]"
+                                            }`}
+                                          >
+                                            {item.pago ? "Pago" : "Não pago"}
+                                          </span>
+                                          <span className="font-extrabold text-[var(--foreground)]">
+                                            {formatCurrency(item.subtotal)}
+                                          </span>
+                                        </div>
                                       </li>
                                     );
                                   })}
@@ -1399,7 +1707,8 @@ export function ComandasTab({
                                 </div>
 
                                 {!estornado &&
-                                  detail.tipo === "MESA" &&
+                                  (detail.tipo === "MESA" ||
+                                    detail.clienteNome !== null) &&
                                   role === "DONO" && (
                                     <Button
                                       variant="outline"
@@ -1459,10 +1768,10 @@ export function ComandasTab({
                             openPayModal({
                               type: "ITENS",
                               itemIds: selectedItemIds,
-                              label: `${selectedItemIds.length} ite${
-                                selectedItemIds.length === 1 ? "m" : "ns"
+                              label: `${selectedItemsRowCount} ite${
+                                selectedItemsRowCount === 1 ? "m" : "ns"
                               } selecionado${
-                                selectedItemIds.length === 1 ? "" : "s"
+                                selectedItemsRowCount === 1 ? "" : "s"
                               }`,
                               valor: selectedItemsTotal,
                             })
@@ -1470,7 +1779,7 @@ export function ComandasTab({
                           className="text-xs"
                         >
                           <Check className="h-4 w-4 shrink-0" />
-                          Itens ({selectedItemIds.length} ·{" "}
+                          Itens ({selectedItemsRowCount} ·{" "}
                           {formatCurrency(selectedItemsTotal)})
                         </Button>
                       )}
@@ -1541,7 +1850,9 @@ export function ComandasTab({
         }
         description={
           detail
-            ? `Mesa ${detail.mesaNumero} · Saldo: ${formatCurrency(detail.saldo)}`
+            ? `${formatComandaLabel(detail)} · Restante: ${formatCurrency(
+                detail.saldo
+              )}`
             : undefined
         }
         footer={
@@ -1589,26 +1900,130 @@ export function ComandasTab({
           {payMode && payMode.type !== "DIVISAO_IGUAL" && (
             <>
               {payMode.type === "VALOR_LIVRE" ? (
-                <div className="flex flex-col gap-1.5">
-                  <Label htmlFor="pay-valor-livre">Valor a pagar (R$)</Label>
-                  <Input
-                    id="pay-valor-livre"
-                    inputMode="decimal"
-                    placeholder="Ex: 25,00"
-                    value={payValorLivreInput}
-                    onChange={(e) => {
-                      setPayValorLivreInput(e.target.value);
-                      resetIdempotency();
-                    }}
-                  />
-                  {detail &&
-                    (parseCurrencyToCentavos(payValorLivreInput) ?? 0) >
-                      detail.saldo && (
-                      <p className="text-xs font-semibold text-[var(--destructive)]">
-                        Não é possível registrar valor maior que o saldo (
-                        {formatCurrency(detail.saldo)}).
-                      </p>
-                    )}
+                <div className="flex flex-col gap-3">
+                  {detail && detail.saldo > 0 && (
+                    <div className="flex flex-col gap-2 rounded-2xl border border-[var(--border)] bg-[var(--surface-subtle)] p-3">
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <span className="text-xs font-extrabold text-[var(--foreground)]">
+                          Atalho: dividir igualmente por N pessoas (receber 1
+                          parte)
+                        </span>
+                        <div className="inline-flex rounded-xl border border-[var(--border)] bg-white p-0.5 text-[11px] font-bold">
+                          <button
+                            type="button"
+                            onClick={() => setCotaSplitBase("saldo")}
+                            className={`rounded-lg px-2 py-1 cursor-pointer ${
+                              cotaSplitBase === "saldo"
+                                ? "bg-[var(--brand-primary)] text-[var(--brand-primary-foreground)]"
+                                : "text-[var(--muted-foreground)]"
+                            }`}
+                          >
+                            Restante
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => setCotaSplitBase("total")}
+                            className={`rounded-lg px-2 py-1 cursor-pointer ${
+                              cotaSplitBase === "total"
+                                ? "bg-[var(--brand-primary)] text-[var(--brand-primary-foreground)]"
+                                : "text-[var(--muted-foreground)]"
+                            }`}
+                          >
+                            Total
+                          </button>
+                        </div>
+                      </div>
+
+                      <div className="flex flex-wrap items-center gap-1.5">
+                        {[2, 3, 4, 5, 6].map((n) => {
+                          const baseVal =
+                            cotaSplitBase === "total"
+                              ? detail.total
+                              : detail.saldo;
+                          const cota = Math.min(
+                            detail.saldo,
+                            Math.round(baseVal / n)
+                          );
+                          return (
+                            <button
+                              key={n}
+                              type="button"
+                              onClick={() => {
+                                setCotaSplitPessoas(String(n));
+                                setPayValorLivreInput(
+                                  formatCentavosInput(Math.max(1, cota))
+                                );
+                                resetIdempotency();
+                              }}
+                              className="inline-flex min-h-9 items-center rounded-xl border border-[var(--border)] bg-white px-2.5 py-1 text-xs font-bold hover:bg-[var(--brand-primary-soft)] cursor-pointer"
+                            >
+                              {n}x ({formatCurrency(cota)})
+                            </button>
+                          );
+                        })}
+                        <div className="flex items-center gap-1">
+                          <Input
+                            type="number"
+                            min={2}
+                            max={50}
+                            inputMode="numeric"
+                            value={cotaSplitPessoas}
+                            onChange={(e) =>
+                              setCotaSplitPessoas(e.target.value)
+                            }
+                            aria-label="Quantidade personalizada de pessoas"
+                            className="h-9 w-16 bg-white px-2 text-center text-xs font-bold"
+                          />
+                          <Button
+                            type="button"
+                            variant="outline"
+                            size="sm"
+                            onClick={() => {
+                              const n = Number.parseInt(cotaSplitPessoas, 10);
+                              if (!Number.isFinite(n) || n < 2 || n > 50)
+                                return;
+                              const baseVal =
+                                cotaSplitBase === "total"
+                                  ? detail.total
+                                  : detail.saldo;
+                              const cota = Math.min(
+                                detail.saldo,
+                                Math.round(baseVal / n)
+                              );
+                              setPayValorLivreInput(
+                                formatCentavosInput(Math.max(1, cota))
+                              );
+                              resetIdempotency();
+                            }}
+                          >
+                            Aplicar
+                          </Button>
+                        </div>
+                      </div>
+                    </div>
+                  )}
+
+                  <div className="flex flex-col gap-1.5">
+                    <Label htmlFor="pay-valor-livre">Valor a pagar (R$)</Label>
+                    <Input
+                      id="pay-valor-livre"
+                      inputMode="decimal"
+                      placeholder="Ex: 25,00"
+                      value={payValorLivreInput}
+                      onChange={(e) => {
+                        setPayValorLivreInput(e.target.value);
+                        resetIdempotency();
+                      }}
+                    />
+                    {detail &&
+                      (parseCurrencyToCentavos(payValorLivreInput) ?? 0) >
+                        detail.saldo && (
+                        <p className="text-xs font-semibold text-[var(--destructive)]">
+                          Não é possível registrar valor maior que o restante (
+                          {formatCurrency(detail.saldo)}).
+                        </p>
+                      )}
+                  </div>
                 </div>
               ) : (
                 <div className="rounded-2xl bg-[var(--brand-primary-soft)] px-4 py-3">
@@ -1939,7 +2354,9 @@ export function ComandasTab({
         open={fecharOpen}
         onOpenChange={setFecharOpen}
         title={
-          detail ? `Fechar comanda · Mesa ${detail.mesaNumero}` : "Fechar mesa"
+          detail
+            ? `Fechar comanda · ${formatComandaLabel(detail)}`
+            : "Fechar comanda"
         }
         footer={
           <div className="flex justify-end gap-2">
@@ -1992,14 +2409,14 @@ export function ComandasTab({
 
           {detail && detail.saldo === 0 ? (
             <p className="text-sm text-[var(--foreground)]">
-              O saldo da <strong>Mesa {detail.mesaNumero}</strong> está zerado.
-              Ao fechar a comanda, novos pedidos nesta mesa abrirão uma nova
+              O saldo de <strong>{formatComandaLabel(detail)}</strong> está
+              zerado. Ao fechar a comanda, novos pedidos abrirão uma nova
               comanda automaticamente.
             </p>
           ) : detail && role !== "DONO" ? (
             <div className="rounded-2xl bg-[var(--status-cancelado-bg)] p-4 text-sm font-semibold text-[var(--status-cancelado-fg)]">
               Ainda há saldo pendente de {formatCurrency(detail.saldo)}. Apenas o{" "}
-              <strong>Dono</strong> pode fechar uma mesa com saldo pendente.
+              <strong>Dono</strong> pode fechar uma comanda com saldo pendente.
               Quite o restante antes de fechar.
             </div>
           ) : (
@@ -2047,6 +2464,114 @@ export function ComandasTab({
               </>
             )
           )}
+        </form>
+      </Dialog>
+      {/* MODAL DE CONFIRMAÇÃO DE EXCLUSÃO DE ITEM */}
+      <Dialog
+        open={Boolean(deleteItemTarget)}
+        onOpenChange={(open) => {
+          if (!open && !itemBusyKey) setDeleteItemTarget(null);
+        }}
+        title="Remover item da comanda"
+        description={
+          deleteItemTarget
+            ? `${deleteItemTarget.quantidade}x ${deleteItemTarget.nome}`
+            : undefined
+        }
+        footer={
+          <div className="flex justify-end gap-2">
+            <Button
+              type="button"
+              variant="outline"
+              onClick={() => setDeleteItemTarget(null)}
+              disabled={Boolean(itemBusyKey)}
+            >
+              Cancelar
+            </Button>
+            <Button
+              type="button"
+              variant="destructive"
+              onClick={() => void handleConfirmDeleteItem()}
+              disabled={Boolean(itemBusyKey)}
+            >
+              {itemBusyKey ? (
+                <>
+                  <Loader2 className="h-4 w-4 animate-spin" />
+                  Removendo...
+                </>
+              ) : (
+                "Confirmar exclusão"
+              )}
+            </Button>
+          </div>
+        }
+      >
+        <p className="text-sm text-[var(--muted-foreground)]">
+          O item será removido da comanda, o total será recalculado e, se o
+          produto controla estoque, as unidades serão devolvidas automaticamente.
+        </p>
+      </Dialog>
+
+      {/* MODAL DE AJUSTE DE PREÇO/H DA QUADRA NA COMANDA */}
+      <Dialog
+        open={Boolean(quadraPriceTarget)}
+        onOpenChange={(open) => {
+          if (!open && !itemBusyKey) setQuadraPriceTarget(null);
+        }}
+        title={
+          quadraPriceTarget
+            ? `Ajustar valor/h · ${quadraPriceTarget.nome}`
+            : "Ajustar valor/h"
+        }
+        description="Altera o valor por hora apenas neste lançamento da comanda (não muda o catálogo)."
+        footer={
+          <div className="flex justify-end gap-2">
+            <Button
+              type="button"
+              variant="outline"
+              onClick={() => setQuadraPriceTarget(null)}
+              disabled={Boolean(itemBusyKey)}
+            >
+              Cancelar
+            </Button>
+            <Button
+              type="submit"
+              form="quadra-price-form"
+              disabled={Boolean(itemBusyKey)}
+            >
+              {itemBusyKey ? (
+                <>
+                  <Loader2 className="h-4 w-4 animate-spin" />
+                  Salvando...
+                </>
+              ) : (
+                "Salvar valor/h"
+              )}
+            </Button>
+          </div>
+        }
+      >
+        <form
+          id="quadra-price-form"
+          onSubmit={handleConfirmQuadraPrice}
+          className="flex flex-col gap-3"
+        >
+          {quadraPriceError && (
+            <div className="rounded-2xl bg-[var(--status-cancelado-bg)] px-4 py-3 text-sm font-semibold text-[var(--status-cancelado-fg)]">
+              {quadraPriceError}
+            </div>
+          )}
+          <div className="flex flex-col gap-1.5">
+            <Label htmlFor="quadra-price-input">Valor por hora (R$)</Label>
+            <Input
+              id="quadra-price-input"
+              inputMode="decimal"
+              placeholder="Ex: 50,00"
+              value={quadraPriceInput}
+              onChange={(e) => setQuadraPriceInput(e.target.value)}
+              required
+            />
+          </div>
         </form>
       </Dialog>
     </section>

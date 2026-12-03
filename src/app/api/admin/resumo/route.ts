@@ -82,6 +82,7 @@ export async function GET(request: Request) {
       pagamentosPeriodo,
       comandasFechadas,
       comandasAbertas,
+      contasAbertasRows,
     ] = await Promise.all([
       db.pedido.findMany({
         where: inicioPeriodo ? { createdAt: { gte: inicioPeriodo } } : undefined,
@@ -112,6 +113,7 @@ export async function GET(request: Request) {
         where: {
           tipo: "MESA",
           status: "FECHADA",
+          arquivada: false,
           ...(inicioPeriodo ? { fechadaEm: { gte: inicioPeriodo } } : {}),
         },
       }),
@@ -119,9 +121,39 @@ export async function GET(request: Request) {
         where: {
           tipo: "MESA",
           status: "ABERTA",
+          arquivada: false,
+        },
+      }),
+      db.comanda.findMany({
+        where: {
+          tipo: "BALCAO",
+          status: "ABERTA",
+          arquivada: false,
+          clienteNome: { not: null },
+        },
+        include: {
+          pedidos: {
+            where: { status: { not: "CANCELADO" } },
+            include: { itens: true },
+          },
+          pagamentos: {
+            where: { status: "ATIVO" },
+          },
         },
       }),
     ]);
+
+    let valorContasAbertas = 0;
+    for (const c of contasAbertasRows) {
+      const pedTotal = c.pedidos.reduce(
+        (acc, p) =>
+          acc +
+          p.itens.reduce((s, it) => s + it.precoSnapshot * it.quantidade, 0),
+        0
+      );
+      const pagTotal = c.pagamentos.reduce((acc, p) => acc + p.valor, 0);
+      valorContasAbertas += Math.max(0, pedTotal - pagTotal);
+    }
 
     const produtoMap = new Map(todosProdutos.map((p) => [p.id, p]));
 
@@ -425,6 +457,8 @@ export async function GET(request: Request) {
         vendasBalcaoCount,
         comandasFechadas,
         comandasAbertas,
+        contasAbertasCount: contasAbertasRows.length,
+        valorContasAbertas,
         estornos,
         totalEstornado,
         qtdEstornos: estornos.length,

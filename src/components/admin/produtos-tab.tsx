@@ -58,6 +58,7 @@ const DEFAULT_CATEGORIES = [
   "Bebidas",
   "Cervejas",
   "Doses",
+  "Quadras",
 ];
 
 const EMPTY_FORM: ProdutoFormState = {
@@ -472,6 +473,7 @@ export function ProdutosTab() {
                     )}
                     <p className="mt-1 text-base font-extrabold text-[var(--brand-primary-strong)]">
                       {formatCurrency(p.preco)}
+                      {p.categoria.trim().toLowerCase() === "quadras" ? "/h" : ""}
                     </p>
                   </div>
                 </div>
@@ -631,13 +633,24 @@ export function ProdutosTab() {
                 id="prod-categoria"
                 list="ahb-categorias-list"
                 value={form.categoria}
-                onChange={(e) =>
-                  setForm({ ...form, categoria: e.target.value })
-                }
+                onChange={(e) => {
+                  const nextCat = e.target.value;
+                  const isQuadra = nextCat.trim().toLowerCase() === "quadras";
+                  setForm((prev) => ({
+                    ...prev,
+                    categoria: nextCat,
+                    ...(!editingId && isQuadra ? { controlaEstoque: false } : {}),
+                  }));
+                }}
                 placeholder="Ex: Cervejas"
                 maxLength={40}
                 required
               />
+              {form.categoria.trim().toLowerCase() === "quadras" && (
+                <p className="text-[11px] font-semibold text-[var(--muted-foreground)]">
+                  Quadras são vendidas por hora (1 un. = 1h) e não controlam estoque.
+                </p>
+              )}
               <datalist id="ahb-categorias-list">
                 {DEFAULT_CATEGORIES.map((c) => (
                   <option key={c} value={c} />

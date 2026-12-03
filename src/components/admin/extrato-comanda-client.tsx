@@ -56,11 +56,15 @@ export function ExtratoComandaClient({
               ? `Extrato Individual · ${
                   comanda.mesaNumero !== null
                     ? `Mesa ${comanda.mesaNumero}`
+                    : comanda.clienteNome
+                    ? `Conta (${comanda.clienteNome})`
                     : "Balcão"
                 }`
               : `Extrato da Comanda · ${
                   comanda.mesaNumero !== null
                     ? `Mesa ${comanda.mesaNumero}`
+                    : comanda.clienteNome
+                    ? `Conta (${comanda.clienteNome})`
                     : "Balcão"
                 }`}
           </h1>

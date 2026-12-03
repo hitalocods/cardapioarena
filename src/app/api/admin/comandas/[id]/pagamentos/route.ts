@@ -454,7 +454,11 @@ export async function POST(
         const novoSaldo = saldo - totalPagoAgora;
         let autoFechada = false;
 
-        if (novoSaldo <= 0 && locked.tipo === "MESA") {
+        const isContaOuMesa =
+          locked.tipo === "MESA" ||
+          (locked.tipo === "BALCAO" && locked.clienteNome !== null);
+
+        if (novoSaldo <= 0 && isContaOuMesa) {
           await tx.comanda.update({
             where: { id: comandaId },
             data: {

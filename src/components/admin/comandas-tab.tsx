@@ -42,6 +42,10 @@ import type {
 import { LiveStatusBar } from "@/components/admin/live-status-bar";
 import { useWakeLock } from "@/hooks/use-wake-lock";
 import {
+  PAUSED_OUTSIDE_HOURS_MESSAGE,
+  usePolling,
+} from "@/lib/polling";
+import {
   FORMA_PAGAMENTO_LABELS,
   FORMAS_PAGAMENTO_ORDEM,
   formatCentavosInput,
@@ -124,8 +128,6 @@ export function ComandasTab({
   const [feedback, setFeedback] = React.useState<string | null>(null);
   const [nowMs, setNowMs] = React.useState<number | null>(null);
   const [lastUpdatedAt, setLastUpdatedAt] = React.useState<number | null>(null);
-  const { supported: wakeLockSupported, active: wakeLockActive } =
-    useWakeLock(true);
 
   // Seleção de itens avulsos no detalhe da comanda
   const [selectedItemIds, setSelectedItemIds] = React.useState<string[]>([]);
@@ -238,7 +240,10 @@ export function ComandasTab({
   };
 
   const fetchList = React.useCallback(
-    async (targetStatus: ComandaStatus = statusFilter, manual = false) => {
+    async (
+      targetStatus: ComandaStatus = statusFilter,
+      manual = false
+    ): Promise<boolean> => {
       if (manual) setRefreshing(true);
       try {
         const res = await fetch(`/api/admin/comandas?status=${targetStatus}`, {
@@ -247,7 +252,7 @@ export function ComandasTab({
         if (!res.ok) {
           const data = await res.json().catch(() => ({}));
           setError(data.error ?? "Erro ao carregar comandas.");
-          return;
+          return false;
         }
         const data = (await res.json()) as { comandas: ComandaSummaryDTO[] };
         setError(null);
@@ -256,8 +261,10 @@ export function ComandasTab({
         if (targetStatus === "ABERTA") {
           onOpenCountChange?.(data.comandas.length);
         }
+        return true;
       } catch {
         setError("Falha de conexão ao buscar comandas.");
+        return false;
       } finally {
         setLoadingList(false);
         setRefreshing(false);
@@ -266,7 +273,7 @@ export function ComandasTab({
     [onOpenCountChange, statusFilter]
   );
 
-  const fetchDetail = React.useCallback(async (id: string) => {
+  const fetchDetail = React.useCallback(async (id: string): Promise<boolean> => {
     try {
       const res = await fetch(`/api/admin/comandas/${id}`, {
         cache: "no-store",
@@ -274,7 +281,7 @@ export function ComandasTab({
       if (!res.ok) {
         const data = await res.json().catch(() => ({}));
         setError(data.error ?? "Erro ao carregar detalhes da comanda.");
-        return;
+        return false;
       }
       const data = (await res.json()) as { comanda: ComandaDetailDTO };
       setLastUpdatedAt(Date.now());
@@ -287,39 +294,44 @@ export function ComandasTab({
       );
       setSelectedItemIds((prev) => prev.filter((itemId) => validUnpaid.has(itemId)));
       setError(null);
+      return true;
     } catch {
       setError("Falha de conexão ao atualizar comanda.");
+      return false;
     } finally {
       setLoadingDetail(false);
     }
   }, []);
 
+  const refreshComandas = React.useCallback(async (): Promise<boolean> => {
+    const [listOk, detailOk] = await Promise.all([
+      fetchList(statusFilter, false),
+      selectedId ? fetchDetail(selectedId) : Promise.resolve(true),
+    ]);
+    return listOk && detailOk;
+  }, [fetchDetail, fetchList, selectedId, statusFilter]);
+
   React.useEffect(() => {
     let cancelled = false;
-    const runRefresh = () => {
-      if (cancelled) return;
-      void fetchList(statusFilter, false);
-      if (selectedId) {
-        void fetchDetail(selectedId);
+    const initTimer = window.setTimeout(() => {
+      if (!cancelled) {
+        void refreshComandas();
       }
-    };
-
-    const initTimer = window.setTimeout(runRefresh, 0);
-    const interval = window.setInterval(() => {
-      if (!document.hidden) runRefresh();
-    }, 10000);
-    const onVis = () => {
-      if (!document.hidden) runRefresh();
-    };
-    document.addEventListener("visibilitychange", onVis);
-
+    }, 0);
     return () => {
       cancelled = true;
       window.clearTimeout(initTimer);
-      window.clearInterval(interval);
-      document.removeEventListener("visibilitychange", onVis);
     };
-  }, [fetchDetail, fetchList, selectedId, statusFilter]);
+  }, [refreshComandas]);
+
+  const { isWithinHours, isPausedOutsideHours } = usePolling(
+    refreshComandas,
+    30_000,
+    { runOnMount: false }
+  );
+
+  const { supported: wakeLockSupported, active: wakeLockActive } =
+    useWakeLock(isWithinHours);
 
   const handleOpenDetail = (id: string) => {
     setSelectedId(id);
@@ -911,6 +923,9 @@ export function ComandasTab({
             onRetry={() => void fetchList(statusFilter, true)}
             wakeLockSupported={wakeLockSupported}
             wakeLockActive={wakeLockActive}
+            pausedMessage={
+              isPausedOutsideHours ? PAUSED_OUTSIDE_HOURS_MESSAGE : null
+            }
           />
 
           {error && !selectedId && (
@@ -1150,6 +1165,9 @@ export function ComandasTab({
                     onRetry={() => void fetchDetail(selectedId)}
                     wakeLockSupported={wakeLockSupported}
                     wakeLockActive={wakeLockActive}
+                    pausedMessage={
+                      isPausedOutsideHours ? PAUSED_OUTSIDE_HOURS_MESSAGE : null
+                    }
                   />
                 </div>
 
@@ -1467,7 +1485,7 @@ export function ComandasTab({
                                     return (
                                       <li
                                         key={item.id}
-                                        className={`flex flex-wrap items-center justify-between gap-2.5 rounded-2xl border px-3 py-2.5 text-sm ${
+                                        className={`flex flex-col gap-2 rounded-2xl border px-3 py-2.5 text-sm sm:flex-row sm:items-center sm:justify-between sm:gap-2.5 ${
                                           item.pago
                                             ? "border-[var(--border)] bg-white/40 opacity-75"
                                             : checked
@@ -1476,7 +1494,7 @@ export function ComandasTab({
                                         }`}
                                       >
                                         <label
-                                          className={`flex min-w-0 flex-1 items-start gap-2.5 ${
+                                          className={`flex w-full min-w-0 items-start gap-2.5 sm:flex-1 ${
                                             selectable
                                               ? "cursor-pointer"
                                               : "cursor-default"
@@ -1526,92 +1544,95 @@ export function ComandasTab({
                                           </span>
                                         </label>
 
-                                        <div className="flex shrink-0 flex-wrap items-center gap-1.5">
+                                        <div className="flex w-full flex-wrap items-center justify-between gap-2 pl-7 sm:w-auto sm:shrink-0 sm:justify-end sm:pl-0">
                                           {canEditItem && (
-                                            <div className="inline-flex items-center gap-1 rounded-full border border-[var(--border)] bg-white px-1 py-0.5">
+                                            <div className="flex items-center gap-1.5">
+                                              <div className="inline-flex items-center gap-1 rounded-full border border-[var(--border)] bg-white px-1 py-0.5">
+                                                <button
+                                                  type="button"
+                                                  disabled={isRowBusy}
+                                                  onClick={() =>
+                                                    void handleItemDelta(item, -1)
+                                                  }
+                                                  aria-label={`Diminuir quantidade de ${item.nomeSnapshot}`}
+                                                  className="inline-flex h-8 w-8 items-center justify-center rounded-full text-[var(--foreground)] hover:bg-[var(--surface-subtle)] disabled:opacity-40 cursor-pointer"
+                                                >
+                                                  <Minus className="h-3.5 w-3.5" />
+                                                </button>
+                                                <span className="min-w-5 text-center text-xs font-black">
+                                                  {item.quantidade}
+                                                </span>
+                                                <button
+                                                  type="button"
+                                                  disabled={isRowBusy}
+                                                  onClick={() =>
+                                                    void handleItemDelta(item, 1)
+                                                  }
+                                                  aria-label={`Aumentar quantidade de ${item.nomeSnapshot}`}
+                                                  className="inline-flex h-8 w-8 items-center justify-center rounded-full text-[var(--foreground)] hover:bg-[var(--surface-subtle)] disabled:opacity-40 cursor-pointer"
+                                                >
+                                                  <Plus className="h-3.5 w-3.5" />
+                                                </button>
+                                              </div>
+
+                                              {isQuadra && (
+                                                <button
+                                                  type="button"
+                                                  disabled={isRowBusy}
+                                                  onClick={() => {
+                                                    setQuadraPriceError(null);
+                                                    setQuadraPriceInput(
+                                                      formatCentavosInput(
+                                                        item.precoSnapshot
+                                                      )
+                                                    );
+                                                    setQuadraPriceTarget({
+                                                      nome: item.nomeSnapshot,
+                                                      itemIds: item.itemIds,
+                                                      precoAtual:
+                                                        item.precoSnapshot,
+                                                    });
+                                                  }}
+                                                  title="Ajustar preço/hora só neste lançamento"
+                                                  className="inline-flex h-8 items-center gap-1 rounded-full border border-[var(--border)] bg-white px-2 text-[11px] font-bold text-[var(--foreground)] hover:bg-[var(--surface-subtle)] cursor-pointer"
+                                                >
+                                                  <Edit3 className="h-3 w-3" />
+                                                  R$/h
+                                                </button>
+                                              )}
+
                                               <button
                                                 type="button"
                                                 disabled={isRowBusy}
                                                 onClick={() =>
-                                                  void handleItemDelta(item, -1)
+                                                  setDeleteItemTarget({
+                                                    nome: item.nomeSnapshot,
+                                                    itemIds: item.itemIds,
+                                                    quantidade: item.quantidade,
+                                                  })
                                                 }
-                                                aria-label={`Diminuir quantidade de ${item.nomeSnapshot}`}
-                                                className="inline-flex h-8 w-8 items-center justify-center rounded-full text-[var(--foreground)] hover:bg-[var(--surface-subtle)] disabled:opacity-40 cursor-pointer"
+                                                aria-label={`Excluir ${item.nomeSnapshot}`}
+                                                className="inline-flex h-8 w-8 items-center justify-center rounded-full border border-[var(--destructive)]/30 bg-white text-[var(--destructive)] hover:bg-[var(--status-cancelado-bg)] disabled:opacity-40 cursor-pointer"
                                               >
-                                                <Minus className="h-3.5 w-3.5" />
-                                              </button>
-                                              <span className="min-w-5 text-center text-xs font-black">
-                                                {item.quantidade}
-                                              </span>
-                                              <button
-                                                type="button"
-                                                disabled={isRowBusy}
-                                                onClick={() =>
-                                                  void handleItemDelta(item, 1)
-                                                }
-                                                aria-label={`Aumentar quantidade de ${item.nomeSnapshot}`}
-                                                className="inline-flex h-8 w-8 items-center justify-center rounded-full text-[var(--foreground)] hover:bg-[var(--surface-subtle)] disabled:opacity-40 cursor-pointer"
-                                              >
-                                                <Plus className="h-3.5 w-3.5" />
+                                                <Trash2 className="h-3.5 w-3.5" />
                                               </button>
                                             </div>
                                           )}
 
-                                          {canEditItem && isQuadra && (
-                                            <button
-                                              type="button"
-                                              disabled={isRowBusy}
-                                              onClick={() => {
-                                                setQuadraPriceError(null);
-                                                setQuadraPriceInput(
-                                                  formatCentavosInput(
-                                                    item.precoSnapshot
-                                                  )
-                                                );
-                                                setQuadraPriceTarget({
-                                                  nome: item.nomeSnapshot,
-                                                  itemIds: item.itemIds,
-                                                  precoAtual: item.precoSnapshot,
-                                                });
-                                              }}
-                                              title="Ajustar preço/hora só neste lançamento"
-                                              className="inline-flex h-8 items-center gap-1 rounded-full border border-[var(--border)] bg-white px-2 text-[11px] font-bold text-[var(--foreground)] hover:bg-[var(--surface-subtle)] cursor-pointer"
+                                          <div className="ml-auto flex items-center gap-2 sm:ml-0">
+                                            <span
+                                              className={`whitespace-nowrap rounded-full px-2 py-0.5 text-[11px] font-extrabold ${
+                                                item.pago
+                                                  ? "bg-[var(--status-pronto-bg)] text-[var(--status-pronto-fg)]"
+                                                  : "bg-[var(--status-preparando-bg)] text-[var(--status-preparando-fg)]"
+                                              }`}
                                             >
-                                              <Edit3 className="h-3 w-3" />
-                                              R$/h
-                                            </button>
-                                          )}
-
-                                          {canEditItem && (
-                                            <button
-                                              type="button"
-                                              disabled={isRowBusy}
-                                              onClick={() =>
-                                                setDeleteItemTarget({
-                                                  nome: item.nomeSnapshot,
-                                                  itemIds: item.itemIds,
-                                                  quantidade: item.quantidade,
-                                                })
-                                              }
-                                              aria-label={`Excluir ${item.nomeSnapshot}`}
-                                              className="inline-flex h-8 w-8 items-center justify-center rounded-full border border-[var(--destructive)]/30 bg-white text-[var(--destructive)] hover:bg-[var(--status-cancelado-bg)] disabled:opacity-40 cursor-pointer"
-                                            >
-                                              <Trash2 className="h-3.5 w-3.5" />
-                                            </button>
-                                          )}
-
-                                          <span
-                                            className={`rounded-full px-2 py-0.5 text-[11px] font-extrabold ${
-                                              item.pago
-                                                ? "bg-[var(--status-pronto-bg)] text-[var(--status-pronto-fg)]"
-                                                : "bg-[var(--status-preparando-bg)] text-[var(--status-preparando-fg)]"
-                                            }`}
-                                          >
-                                            {item.pago ? "Pago" : "Não pago"}
-                                          </span>
-                                          <span className="font-extrabold text-[var(--foreground)]">
-                                            {formatCurrency(item.subtotal)}
-                                          </span>
+                                              {item.pago ? "Pago" : "Não pago"}
+                                            </span>
+                                            <span className="whitespace-nowrap font-extrabold text-[var(--foreground)]">
+                                              {formatCurrency(item.subtotal)}
+                                            </span>
+                                          </div>
                                         </div>
                                       </li>
                                     );

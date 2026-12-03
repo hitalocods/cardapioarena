@@ -12,7 +12,15 @@ async function HomeLoader() {
 
   try {
     produtos = await db.produto.findMany({
-      where: { ativo: true },
+      where: {
+        ativo: true,
+        NOT: {
+          categoria: {
+            equals: "Quadras",
+            mode: "insensitive",
+          },
+        },
+      },
       orderBy: [{ ordem: "asc" }, { nome: "asc" }],
       select: {
         id: true,

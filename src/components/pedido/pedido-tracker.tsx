@@ -46,31 +46,6 @@ export function PedidoTracker({
 
   const isOpen = isOpenOrderStatus(pedido.status);
 
-  React.useEffect(() => {
-    // Para o polling automaticamente quando Entregue ou Cancelado
-    if (!isOpen) return;
-
-    const tick = () => {
-      if (!document.hidden) {
-        void fetchLatest();
-      }
-    };
-
-    // Polling silencioso enquanto o pedido está em aberto (detecta se for cancelado)
-    const intervalId = window.setInterval(tick, 15000);
-    const onVisibilityChange = () => {
-      if (!document.hidden) {
-        void fetchLatest();
-      }
-    };
-
-    document.addEventListener("visibilitychange", onVisibilityChange);
-    return () => {
-      window.clearInterval(intervalId);
-      document.removeEventListener("visibilitychange", onVisibilityChange);
-    };
-  }, [isOpen, fetchLatest]);
-
   const isCancelado = pedido.status === "CANCELADO";
   const statusStyle = isCancelado
     ? PEDIDO_STATUS_STYLES.CANCELADO

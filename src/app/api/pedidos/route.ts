@@ -208,7 +208,11 @@ export async function POST(request: Request) {
 
         for (const item of sortedItems) {
           const product = productMap.get(item.produtoId);
-          if (!product || !product.ativo) {
+          if (
+            !product ||
+            !product.ativo ||
+            product.categoria.trim().toLowerCase() === "quadras"
+          ) {
             esgotados.push({
               produtoId: item.produtoId,
               nome: product?.nome ?? "Item indisponível",

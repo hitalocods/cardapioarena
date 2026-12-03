@@ -20,6 +20,10 @@ import {
   formatDurationSince,
   formatTimeBR,
 } from "@/lib/format";
+import {
+  PAUSED_OUTSIDE_HOURS_MESSAGE,
+  usePolling,
+} from "@/lib/polling";
 
 export interface AdminPedido {
   id: string;
@@ -80,8 +84,6 @@ export function PedidosTab({
   );
   const [lastUpdatedAt, setLastUpdatedAt] = React.useState<number | null>(null);
   const [nowMs, setNowMs] = React.useState<number | null>(null);
-  const { supported: wakeLockSupported, active: wakeLockActive } =
-    useWakeLock(true);
 
   React.useEffect(() => {
     const init = window.setTimeout(() => setNowMs(Date.now()), 0);
@@ -102,7 +104,7 @@ export function PedidosTab({
   }, [soundEnabled]);
 
   const fetchPedidos = React.useCallback(
-    async (manual = false) => {
+    async (manual = false): Promise<boolean> => {
       if (manual) setRefreshing(true);
       try {
         const res = await fetch("/api/admin/pedidos?abertos=true", {
@@ -111,7 +113,7 @@ export function PedidosTab({
         if (!res.ok) {
           const data = await res.json().catch(() => ({}));
           setError(data.error ?? "Erro ao carregar pedidos.");
-          return;
+          return false;
         }
 
         const data = (await res.json()) as { pedidos: AdminPedido[] };
@@ -133,8 +135,10 @@ export function PedidosTab({
           }
         }
         knownIdsRef.current = incomingIds;
+        return true;
       } catch {
         setError("Falha de conexão ao buscar pedidos.");
+        return false;
       } finally {
         setLoading(false);
         setRefreshing(false);
@@ -143,36 +147,18 @@ export function PedidosTab({
     [onCountChange]
   );
 
-  React.useEffect(() => {
-    let cancelled = false;
+  const pollPedidos = React.useCallback(
+    () => fetchPedidos(false),
+    [fetchPedidos]
+  );
 
-    const runInitialOrPoll = () => {
-      if (!cancelled) {
-        void fetchPedidos(false);
-      }
-    };
+  const { isWithinHours, isPausedOutsideHours } = usePolling(
+    pollPedidos,
+    25_000
+  );
 
-    const initTimer = window.setTimeout(runInitialOrPoll, 0);
-    const intervalId = window.setInterval(() => {
-      if (!document.hidden) {
-        runInitialOrPoll();
-      }
-    }, 10000);
-
-    const onVisibility = () => {
-      if (!document.hidden) {
-        runInitialOrPoll();
-      }
-    };
-
-    document.addEventListener("visibilitychange", onVisibility);
-    return () => {
-      cancelled = true;
-      window.clearTimeout(initTimer);
-      window.clearInterval(intervalId);
-      document.removeEventListener("visibilitychange", onVisibility);
-    };
-  }, [fetchPedidos]);
+  const { supported: wakeLockSupported, active: wakeLockActive } =
+    useWakeLock(isWithinHours);
 
   const handleToggleSound = async () => {
     if (soundEnabled) {
@@ -244,7 +230,7 @@ export function PedidosTab({
             Pedidos Abertos ({pedidos.length})
           </h2>
           <p className="text-xs text-[var(--muted-foreground)]">
-            Atualiza automaticamente a cada 10 segundos com a tela visível.
+            Atualiza automaticamente a cada 25 segundos com a tela visível (10h às 24h).
           </p>
         </div>
 
@@ -286,6 +272,9 @@ export function PedidosTab({
         onRetry={() => void fetchPedidos(true)}
         wakeLockSupported={wakeLockSupported}
         wakeLockActive={wakeLockActive}
+        pausedMessage={
+          isPausedOutsideHours ? PAUSED_OUTSIDE_HOURS_MESSAGE : null
+        }
       />
 
       {error && (

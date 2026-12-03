@@ -97,23 +97,14 @@ export function EstoqueTab({
 
   React.useEffect(() => {
     let active = true;
-    const load = () => {
-      if (!active) return;
-      void fetchEstoque(false);
-    };
-    const timer = window.setTimeout(load, 0);
-    const interval = window.setInterval(() => {
-      if (!document.hidden) load();
-    }, 15000);
-    const onVis = () => {
-      if (!document.hidden) load();
-    };
-    document.addEventListener("visibilitychange", onVis);
+    const timer = window.setTimeout(() => {
+      if (active) {
+        void fetchEstoque(false);
+      }
+    }, 0);
     return () => {
       active = false;
       window.clearTimeout(timer);
-      window.clearInterval(interval);
-      document.removeEventListener("visibilitychange", onVis);
     };
   }, [fetchEstoque]);
 

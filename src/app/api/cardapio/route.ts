@@ -4,7 +4,15 @@ import { db } from "@/lib/db";
 export async function GET() {
   try {
     const produtos = await db.produto.findMany({
-      where: { ativo: true },
+      where: {
+        ativo: true,
+        NOT: {
+          categoria: {
+            equals: "Quadras",
+            mode: "insensitive",
+          },
+        },
+      },
       orderBy: [{ ordem: "asc" }, { nome: "asc" }],
       select: {
         id: true,

@@ -50,6 +50,14 @@ interface CatalogProduto {
   estoque: number;
 }
 
+function produtoPrecisaCozinha(
+  produto: Pick<CatalogProduto, "controlaEstoque" | "categoria">
+): boolean {
+  if (produto.controlaEstoque) return false;
+  if (produto.categoria.trim().toLowerCase() === "quadras") return false;
+  return true;
+}
+
 export function GarcomTab({
   onOrderCreated,
   onOpenComanda,
@@ -82,7 +90,9 @@ export function GarcomTab({
   const [cart, setCart] = React.useState<Record<string, number>>({});
 
   // Opções
-  const [enviarCozinha, setEnviarCozinha] = React.useState(true); // MARCADO por padrão
+  const [enviarCozinhaOverride, setEnviarCozinhaOverride] = React.useState<
+    boolean | null
+  >(null);
   const [observacao, setObservacao] = React.useState("");
   const [lancadoPor, setLancadoPor] = React.useState("");
 
@@ -193,6 +203,7 @@ export function GarcomTab({
     setSelectedPessoaKey(null);
     setNovoNome("");
     setNovoTelefone("");
+    setEnviarCozinhaOverride(null);
 
     const comandaAberta = abertasByMesa[mesaNumero];
     if (comandaAberta) {
@@ -212,6 +223,7 @@ export function GarcomTab({
     setSelectedPessoaKey(null);
     setNovoNome("");
     setNovoTelefone("");
+    setEnviarCozinhaOverride(null);
     setError(null);
   };
 
@@ -277,6 +289,14 @@ export function GarcomTab({
     [selectedItems]
   );
 
+  const cartNeedsKitchen = React.useMemo(
+    () => selectedItems.some(({ produto }) => produtoPrecisaCozinha(produto)),
+    [selectedItems]
+  );
+
+  const enviarCozinha =
+    enviarCozinhaOverride !== null ? enviarCozinhaOverride : cartNeedsKitchen;
+
   const selectedExistingPessoa = React.useMemo(() => {
     if (!selectedPessoaKey) return null;
     return pessoasMesa.find((p) => p.telefone === selectedPessoaKey) ?? null;
@@ -300,17 +320,19 @@ export function GarcomTab({
   const handleQtyDelta = (produto: CatalogProduto, delta: number) => {
     resetIdempotency();
     setError(null);
-    setCart((prev) => {
-      const current = prev[produto.id] ?? 0;
-      const maxAllowed = produto.controlaEstoque ? produto.estoque : 100;
-      const next = Math.max(0, Math.min(maxAllowed, current + delta));
-      if (next === 0) {
-        const copy = { ...prev };
-        delete copy[produto.id];
-        return copy;
-      }
-      return { ...prev, [produto.id]: next };
-    });
+    const current = cart[produto.id] ?? 0;
+    const maxAllowed = produto.controlaEstoque ? produto.estoque : 100;
+    const next = Math.max(0, Math.min(maxAllowed, current + delta));
+    const nextCart = { ...cart };
+    if (next === 0) {
+      delete nextCart[produto.id];
+    } else {
+      nextCart[produto.id] = next;
+    }
+    setCart(nextCart);
+    if (Object.keys(nextCart).length === 0) {
+      setEnviarCozinhaOverride(null);
+    }
   };
 
   const handleSubmitOrder = async () => {
@@ -365,6 +387,7 @@ export function GarcomTab({
 
       resetIdempotency();
       setCart({});
+      setEnviarCozinhaOverride(null);
       setObservacao("");
       setNovoNome("");
       setNovoTelefone("");
@@ -857,13 +880,19 @@ export function GarcomTab({
                   </ul>
                 )}
 
-                <label className="flex items-start gap-3 rounded-2xl border border-[var(--brand-primary)] bg-[var(--brand-primary-soft)]/50 p-3 text-xs font-semibold cursor-pointer">
+                <label
+                  className={`flex items-start gap-3 rounded-2xl border p-3 text-xs font-semibold cursor-pointer transition-colors ${
+                    enviarCozinha
+                      ? "border-[var(--brand-primary)] bg-[var(--brand-primary-soft)]/50"
+                      : "border-[var(--border)] bg-[var(--surface-subtle)]"
+                  }`}
+                >
                   <input
                     type="checkbox"
                     checked={enviarCozinha}
                     onChange={(e) => {
                       resetIdempotency();
-                      setEnviarCozinha(e.target.checked);
+                      setEnviarCozinhaOverride(e.target.checked);
                     }}
                     className="mt-0.5 h-4 w-4 accent-[var(--brand-primary-strong)]"
                   />
@@ -872,8 +901,9 @@ export function GarcomTab({
                       Enviar para a cozinha
                     </span>
                     <span className="font-normal text-[var(--muted-foreground)]">
-                      Marcado = entra na fila da cozinha. Desmarque para bebidas
-                      entregues na hora.
+                      {enviarCozinha
+                        ? "Marcado = entra na fila da cozinha. Desmarque se já foi entregue na hora."
+                        : "Desmarcado automaticamente para bebidas/itens prontos e quadras — entra direto na comanda como entregue (não pago)."}
                     </span>
                   </span>
                 </label>

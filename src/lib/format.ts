@@ -102,8 +102,8 @@ export const ACTIVE_ABUSE_STATUSES: PedidoStatus[] = [
 
 export const ALLOWED_STATUS_TRANSITIONS: Record<PedidoStatus, PedidoStatus[]> =
   {
-    RECEBIDO: ["PREPARANDO", "CANCELADO"],
-    PREPARANDO: ["PRONTO", "CANCELADO"],
+    RECEBIDO: ["PREPARANDO", "PRONTO", "ENTREGUE", "CANCELADO"],
+    PREPARANDO: ["PRONTO", "ENTREGUE", "CANCELADO"],
     PRONTO: ["ENTREGUE", "CANCELADO"],
     ENTREGUE: [],
     CANCELADO: [],

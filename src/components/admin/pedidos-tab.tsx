@@ -4,7 +4,7 @@ import * as React from "react";
 import type { PedidoStatus } from "@prisma/client";
 import {
   Check,
-  ChefHat,
+  Clock,
   Loader2,
   PackageCheck,
   RefreshCw,
@@ -17,9 +17,8 @@ import { LiveStatusBar } from "@/components/admin/live-status-bar";
 import { useWakeLock } from "@/hooks/use-wake-lock";
 import {
   formatCurrency,
+  formatDurationSince,
   formatTimeBR,
-  PEDIDO_STATUS_LABELS,
-  PEDIDO_STATUS_STYLES,
 } from "@/lib/format";
 
 export interface AdminPedido {
@@ -80,8 +79,18 @@ export function PedidosTab({
     null
   );
   const [lastUpdatedAt, setLastUpdatedAt] = React.useState<number | null>(null);
+  const [nowMs, setNowMs] = React.useState<number | null>(null);
   const { supported: wakeLockSupported, active: wakeLockActive } =
     useWakeLock(true);
+
+  React.useEffect(() => {
+    const init = window.setTimeout(() => setNowMs(Date.now()), 0);
+    const timer = window.setInterval(() => setNowMs(Date.now()), 15000);
+    return () => {
+      window.clearTimeout(init);
+      window.clearInterval(timer);
+    };
+  }, []);
 
   const [soundEnabled, setSoundEnabled] = React.useState(false);
   const audioCtxRef = React.useRef<AudioContext | null>(null);
@@ -310,7 +319,6 @@ export function PedidosTab({
       ) : (
         <div className="grid gap-4 md:grid-cols-2 lg:grid-cols-3">
           {pedidos.map((pedido) => {
-            const badgeStyle = PEDIDO_STATUS_STYLES[pedido.status];
             const isBusy = updatingId === pedido.id;
             const confirmingCancel = confirmCancelId === pedido.id;
             const paidItemsCount = pedido.itens.filter(
@@ -320,6 +328,32 @@ export function PedidosTab({
               pedido.itens.length > 0 && paidItemsCount === pedido.itens.length;
             const isPartiallyPaid =
               paidItemsCount > 0 && paidItemsCount < pedido.itens.length;
+
+            const elapsedMin =
+              nowMs !== null
+                ? Math.max(
+                    0,
+                    Math.floor(
+                      (nowMs - new Date(pedido.createdAt).getTime()) / 60000
+                    )
+                  )
+                : null;
+            const waitDuration =
+              nowMs !== null
+                ? formatDurationSince(pedido.createdAt, nowMs)
+                : null;
+            const waitLabel =
+              waitDuration === null
+                ? formatTimeBR(pedido.createdAt)
+                : waitDuration === "agora"
+                ? "Agora"
+                : `Há ${waitDuration}`;
+            const waitToneClass =
+              elapsedMin !== null && elapsedMin >= 20
+                ? "bg-[var(--status-cancelado-bg)] text-[var(--status-cancelado-fg)]"
+                : elapsedMin !== null && elapsedMin >= 10
+                ? "bg-[var(--status-preparando-bg)] text-[var(--status-preparando-fg)]"
+                : "bg-[var(--brand-primary-soft)] text-[var(--brand-primary-foreground)]";
 
             return (
               <article
@@ -370,13 +404,10 @@ export function PedidosTab({
                     </div>
 
                     <span
-                      className="shrink-0 rounded-full px-3.5 py-1.5 text-xs font-extrabold sm:px-4 sm:text-sm"
-                      style={{
-                        backgroundColor: badgeStyle.bg,
-                        color: badgeStyle.fg,
-                      }}
+                      className={`inline-flex shrink-0 items-center gap-1.5 rounded-full px-3.5 py-1.5 text-xs font-extrabold sm:px-4 sm:text-sm ${waitToneClass}`}
                     >
-                      {PEDIDO_STATUS_LABELS[pedido.status]}
+                      <Clock className="h-3.5 w-3.5" />
+                      {waitLabel}
                     </span>
                   </div>
 
@@ -423,71 +454,25 @@ export function PedidosTab({
                   </div>
 
                   <div className="flex flex-col gap-2.5 sm:flex-row">
-                    {pedido.status === "RECEBIDO" && (
-                      <Button
-                        size="xl"
-                        className="flex-1"
-                        disabled={isBusy}
-                        onClick={() =>
-                          void handleStatusChange(
-                            pedido.id,
-                            pedido.numero,
-                            "PREPARANDO"
-                          )
-                        }
-                      >
-                        {isBusy ? (
-                          <Loader2 className="h-5 w-5 animate-spin" />
-                        ) : (
-                          <ChefHat className="h-5 w-5" />
-                        )}
-                        Preparando
-                      </Button>
-                    )}
-
-                    {pedido.status === "PREPARANDO" && (
-                      <Button
-                        size="xl"
-                        className="flex-1"
-                        disabled={isBusy}
-                        onClick={() =>
-                          void handleStatusChange(
-                            pedido.id,
-                            pedido.numero,
-                            "PRONTO"
-                          )
-                        }
-                      >
-                        {isBusy ? (
-                          <Loader2 className="h-5 w-5 animate-spin" />
-                        ) : (
-                          <PackageCheck className="h-5 w-5" />
-                        )}
-                        Pronto
-                      </Button>
-                    )}
-
-                    {pedido.status === "PRONTO" && (
-                      <Button
-                        size="xl"
-                        className="flex-1"
-                        disabled={isBusy}
-                        onClick={() =>
-                          void handleStatusChange(
-                            pedido.id,
-                            pedido.numero,
-                            "ENTREGUE"
-                          )
-                        }
-                      >
-                        {isBusy ? (
-                          <Loader2 className="h-5 w-5 animate-spin" />
-                        ) : (
-                          <Check className="h-5 w-5" />
-                        )}
-                        Entregue
-                      </Button>
-                    )}
+                    <Button
+                      size="xl"
+                      className="flex-1"
+                      disabled={isBusy}
+                      onClick={() =>
+                        void handleStatusChange(
+                          pedido.id,
+                          pedido.numero,
+                          "ENTREGUE"
+                        )
+                      }
+                    >
+                      {isBusy ? (
+                        <Loader2 className="h-5 w-5 animate-spin" />
+                      ) : (
+                        <Check className="h-5 w-5" />
+                      )}
+                      Entregue
+                    </Button>
 
                     {!confirmingCancel ? (
                       <Button

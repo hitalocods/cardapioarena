@@ -2,14 +2,10 @@
 
 import * as React from "react";
 import Link from "next/link";
-import type { PedidoStatus } from "@prisma/client";
 import {
   ArrowLeft,
-  Check,
   ChefHat,
-  Clock,
   MapPin,
-  PackageCheck,
   RefreshCw,
   XCircle,
 } from "lucide-react";
@@ -18,50 +14,9 @@ import {
   formatCurrency,
   formatTimeBR,
   isOpenOrderStatus,
-  PEDIDO_STATUS_LABELS,
   PEDIDO_STATUS_STYLES,
 } from "@/lib/format";
 import type { PublicPedidoDTO } from "@/lib/orders";
-
-const STEPS: Array<{
-  status: PedidoStatus;
-  label: string;
-  description: string;
-  icon: React.ComponentType<{ className?: string }>;
-}> = [
-  {
-    status: "RECEBIDO",
-    label: "Recebido",
-    description: "Seu pedido chegou no bar",
-    icon: Clock,
-  },
-  {
-    status: "PREPARANDO",
-    label: "Preparando",
-    description: "Estamos separando tudo pra você",
-    icon: ChefHat,
-  },
-  {
-    status: "PRONTO",
-    label: "Pronto",
-    description: "Saiu para entrega ou retirada",
-    icon: PackageCheck,
-  },
-  {
-    status: "ENTREGUE",
-    label: "Entregue",
-    description: "Bom jogo e aproveite!",
-    icon: Check,
-  },
-];
-
-const STEP_INDEX: Record<PedidoStatus, number> = {
-  RECEBIDO: 0,
-  PREPARANDO: 1,
-  PRONTO: 2,
-  ENTREGUE: 3,
-  CANCELADO: -1,
-};
 
 export function PedidoTracker({
   initialPedido,
@@ -101,7 +56,8 @@ export function PedidoTracker({
       }
     };
 
-    const intervalId = window.setInterval(tick, 8000);
+    // Polling silencioso enquanto o pedido está em aberto (detecta se for cancelado)
+    const intervalId = window.setInterval(tick, 15000);
     const onVisibilityChange = () => {
       if (!document.hidden) {
         void fetchLatest();
@@ -115,8 +71,13 @@ export function PedidoTracker({
     };
   }, [isOpen, fetchLatest]);
 
-  const statusStyle = PEDIDO_STATUS_STYLES[pedido.status];
-  const currentStepIdx = STEP_INDEX[pedido.status];
+  const isCancelado = pedido.status === "CANCELADO";
+  const statusStyle = isCancelado
+    ? PEDIDO_STATUS_STYLES.CANCELADO
+    : {
+        bg: "var(--brand-primary-soft)",
+        fg: "var(--brand-primary-foreground)",
+      };
 
   return (
     <div className="mx-auto flex min-h-dvh w-full max-w-xl flex-col gap-4 px-3 pb-[calc(1.5rem+env(safe-area-inset-bottom))] pt-[calc(1rem+env(safe-area-inset-top))] sm:px-4 sm:py-6">
@@ -175,12 +136,11 @@ export function PedidoTracker({
               color: statusStyle.fg,
             }}
           >
-            {PEDIDO_STATUS_LABELS[pedido.status]}
+            {isCancelado ? "Cancelado" : "Enviado para a cozinha"}
           </span>
         </div>
 
-        {/* Etapas */}
-        {pedido.status === "CANCELADO" ? (
+        {isCancelado ? (
           <div className="mt-6 flex items-center gap-3 rounded-2xl bg-[var(--status-cancelado-bg)] p-4 text-[var(--status-cancelado-fg)]">
             <XCircle className="h-6 w-6 shrink-0" />
             <div>
@@ -191,51 +151,20 @@ export function PedidoTracker({
             </div>
           </div>
         ) : (
-          <ol className="mt-6 flex flex-col gap-3">
-            {STEPS.map((step, idx) => {
-              const Icon = step.icon;
-              const done = idx < currentStepIdx;
-              const active = idx === currentStepIdx;
-
-              return (
-                <li
-                  key={step.status}
-                  className={`flex items-center gap-3.5 rounded-2xl border p-3.5 transition-all ${
-                    active
-                      ? "border-[var(--brand-primary-strong)] bg-[var(--brand-primary-soft)] shadow-xs"
-                      : done
-                      ? "border-[var(--brand-primary)]/40 bg-white/80"
-                      : "border-[var(--border)] bg-white/40 opacity-55"
-                  }`}
-                >
-                  <div
-                    className={`flex h-10 w-10 shrink-0 items-center justify-center rounded-full ${
-                      active || done
-                        ? "bg-[var(--brand-primary)] text-[var(--brand-primary-foreground)]"
-                        : "bg-black/10 text-[var(--muted-foreground)]"
-                    }`}
-                  >
-                    <Icon className="h-5 w-5" />
-                  </div>
-                  <div className="min-w-0 flex-1">
-                    <p className="text-sm font-bold text-[var(--foreground)]">
-                      {step.label}
-                    </p>
-                    <p className="text-xs text-[var(--muted-foreground)]">
-                      {step.description}
-                    </p>
-                  </div>
-                </li>
-              );
-            })}
-          </ol>
-        )}
-
-        {isOpen && (
-          <p className="mt-4 text-center text-xs text-[var(--muted-foreground)]">
-            Atualização automática a cada 8 segundos enquanto o pedido estiver
-            aberto.
-          </p>
+          <div className="mt-6 flex items-center gap-3.5 rounded-2xl border border-[var(--brand-primary)]/40 bg-[var(--brand-primary-soft)]/70 p-4">
+            <div className="flex h-11 w-11 shrink-0 items-center justify-center rounded-full bg-[var(--brand-primary)] text-[var(--brand-primary-foreground)]">
+              <ChefHat className="h-5 w-5" />
+            </div>
+            <div className="min-w-0 flex-1">
+              <p className="text-base font-extrabold text-[var(--foreground)]">
+                Pedido enviado para a cozinha
+              </p>
+              <p className="mt-0.5 text-xs text-[var(--muted-foreground)]">
+                Seu pedido já foi recebido pela nossa equipe. É só aguardar na
+                mesa.
+              </p>
+            </div>
+          </div>
         )}
       </section>
 

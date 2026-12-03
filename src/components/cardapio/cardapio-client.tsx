@@ -34,7 +34,6 @@ import { ArenaEmblem } from "@/components/brand/arena-emblem";
 import {
   formatCurrency,
   formatTimeBR,
-  PEDIDO_STATUS_LABELS,
   PEDIDO_STATUS_STYLES,
 } from "@/lib/format";
 
@@ -508,9 +507,9 @@ export function CardapioClient({
           >
             <span className="flex items-center gap-2">
               <Clock className="h-4 w-4 shrink-0 text-[var(--brand-primary-strong)]" />
-              Acompanhar seu último pedido (#{lastOrder.numero})
+              Ver seu último pedido (#{lastOrder.numero})
             </span>
-            <span className="text-xs underline">Ver status</span>
+            <span className="text-xs underline">Ver pedido</span>
           </Link>
         )}
 
@@ -932,7 +931,13 @@ export function CardapioClient({
 
               <ul className="flex flex-col gap-2.5">
                 {minhaContaData.pedidos.map((ped) => {
-                  const st = PEDIDO_STATUS_STYLES[ped.status];
+                  const isCancelado = ped.status === "CANCELADO";
+                  const st = isCancelado
+                    ? PEDIDO_STATUS_STYLES.CANCELADO
+                    : {
+                        bg: "var(--brand-primary-soft)",
+                        fg: "var(--brand-primary-foreground)",
+                      };
                   return (
                     <li
                       key={ped.id}
@@ -946,7 +951,7 @@ export function CardapioClient({
                           className="rounded-full px-2.5 py-0.5 text-xs font-bold"
                           style={{ backgroundColor: st.bg, color: st.fg }}
                         >
-                          {PEDIDO_STATUS_LABELS[ped.status]}
+                          {isCancelado ? "Cancelado" : "Enviado"}
                         </span>
                       </div>
 

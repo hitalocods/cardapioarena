@@ -40,6 +40,7 @@ import type {
   ComandaSummaryDTO,
 } from "@/lib/comandas";
 import { LiveStatusBar } from "@/components/admin/live-status-bar";
+import { BalcaoVendaModal } from "@/components/admin/balcao-venda-modal";
 import { useWakeLock } from "@/hooks/use-wake-lock";
 import {
   PAUSED_OUTSIDE_HOURS_MESSAGE,
@@ -204,6 +205,8 @@ export function ComandasTab({
   const [cotaSplitBase, setCotaSplitBase] = React.useState<"saldo" | "total">(
     "saldo"
   );
+  // Modal para adicionar novos itens em uma conta de balcão aberta
+  const [addItemModalOpen, setAddItemModalOpen] = React.useState(false);
 
   React.useEffect(() => {
     const timer = window.setTimeout(() => {
@@ -1133,6 +1136,20 @@ export function ComandasTab({
                       Saldo: {formatCurrency(detail.saldo)}
                     </span>
                   )}
+                  {detail &&
+                    detail.status === "ABERTA" &&
+                    detail.tipo === "BALCAO" &&
+                    detail.clienteNome && (
+                      <Button
+                        type="button"
+                        size="sm"
+                        className="min-h-11 sm:min-h-9"
+                        onClick={() => setAddItemModalOpen(true)}
+                      >
+                        <Plus className="h-4 w-4" />
+                        Adicionar item
+                      </Button>
+                    )}
                   {detail && (
                     <Link
                       href={`/admin/comandas/${detail.id}/extrato`}
@@ -2588,6 +2605,7 @@ export function ComandasTab({
               id="quadra-price-input"
               inputMode="decimal"
               placeholder="Ex: 50,00"
+              className="min-h-11 text-base"
               value={quadraPriceInput}
               onChange={(e) => setQuadraPriceInput(e.target.value)}
               required
@@ -2595,6 +2613,43 @@ export function ComandasTab({
           </div>
         </form>
       </Dialog>
+
+      <BalcaoVendaModal
+        open={
+          addItemModalOpen &&
+          Boolean(
+            detail &&
+              detail.status === "ABERTA" &&
+              detail.tipo === "BALCAO" &&
+              detail.clienteNome
+          )
+        }
+        onOpenChange={setAddItemModalOpen}
+        targetComanda={
+          detail &&
+          detail.status === "ABERTA" &&
+          detail.tipo === "BALCAO" &&
+          detail.clienteNome
+            ? {
+                id: detail.id,
+                clienteNome: detail.clienteNome,
+                saldo: detail.saldo,
+              }
+            : null
+        }
+        onSuccess={(_venda, opts) => {
+          if (opts?.comanda) {
+            setDetail(opts.comanda);
+            setLastUpdatedAt(Date.now());
+          } else if (selectedId) {
+            void fetchDetail(selectedId);
+          }
+          setFeedback(
+            `Itens adicionados na conta de ${detail?.clienteNome ?? "cliente"}.`
+          );
+          void fetchList(statusFilter, false);
+        }}
+      />
     </section>
   );
 }

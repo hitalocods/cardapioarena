@@ -76,6 +76,12 @@ const createBalcaoSchema = z
         z.object({
           produtoId: z.string().trim().min(1),
           quantidade: z.number().int().min(1).max(100),
+          precoUnitario: z
+            .number()
+            .int("Preço unitário inválido.")
+            .min(0, "Preço unitário não pode ser negativo.")
+            .max(1000000, "Preço unitário excede o limite permitido.")
+            .optional(),
         })
       )
       .min(1, "Adicione ao menos um item na venda.")
@@ -313,16 +319,24 @@ export async function POST(request: Request) {
   const pagamentosList = data.pagamentos ?? [];
 
   // Agrega itens repetidos por produtoId e ordena para prevenir deadlocks
-  const aggregatedMap = new Map<string, number>();
+  const aggregatedMap = new Map<
+    string,
+    { quantidade: number; precoUnitario?: number }
+  >();
   for (const item of data.itens) {
-    aggregatedMap.set(
-      item.produtoId,
-      (aggregatedMap.get(item.produtoId) ?? 0) + item.quantidade
-    );
+    const prev = aggregatedMap.get(item.produtoId);
+    aggregatedMap.set(item.produtoId, {
+      quantidade: (prev?.quantidade ?? 0) + item.quantidade,
+      precoUnitario: item.precoUnitario ?? prev?.precoUnitario,
+    });
   }
 
   const sortedItems = Array.from(aggregatedMap.entries())
-    .map(([produtoId, quantidade]) => ({ produtoId, quantidade }))
+    .map(([produtoId, entry]) => ({
+      produtoId,
+      quantidade: entry.quantidade,
+      precoUnitario: entry.precoUnitario,
+    }))
     .sort((a, b) => a.produtoId.localeCompare(b.produtoId));
 
   try {
@@ -386,11 +400,23 @@ export async function POST(request: Request) {
         let totalCentavos = 0;
         const orderItemsData = sortedItems.map((item) => {
           const product = productMap.get(item.produtoId)!;
-          totalCentavos += product.preco * item.quantidade;
+          const isQuadra =
+            product.categoria.trim().toLowerCase() === "quadras";
+          if (item.precoUnitario !== undefined && !isQuadra) {
+            throw new BalcaoValidationError(
+              400,
+              "O ajuste de preço unitário é permitido apenas para itens da categoria Quadras."
+            );
+          }
+          const precoUnitarioFinal =
+            isQuadra && item.precoUnitario !== undefined
+              ? item.precoUnitario
+              : product.preco;
+          totalCentavos += precoUnitarioFinal * item.quantidade;
           return {
             produtoId: product.id,
             nomeSnapshot: product.nome,
-            precoSnapshot: product.preco,
+            precoSnapshot: precoUnitarioFinal,
             quantidade: item.quantidade,
           };
         });

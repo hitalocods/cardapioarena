@@ -12,6 +12,7 @@ interface DialogProps {
   children: React.ReactNode;
   footer?: React.ReactNode;
   className?: string;
+  mobileSheet?: boolean;
 }
 
 export function Dialog({
@@ -22,6 +23,7 @@ export function Dialog({
   children,
   footer,
   className,
+  mobileSheet = false,
 }: DialogProps) {
   React.useEffect(() => {
     if (!open) return;
@@ -48,12 +50,24 @@ export function Dialog({
     >
       <div
         className={cn(
-          "glass-bar relative flex h-dvh max-h-dvh w-full flex-col overflow-hidden rounded-none sm:h-auto sm:max-h-[90dvh] sm:max-w-lg sm:rounded-[1.75rem]",
+          mobileSheet
+            ? "glass-bar relative flex max-h-[92dvh] w-full flex-col overflow-hidden rounded-t-[1.75rem] rounded-b-none sm:h-auto sm:max-h-[90dvh] sm:max-w-lg sm:rounded-[1.75rem]"
+            : "glass-bar relative flex h-dvh max-h-dvh w-full flex-col overflow-hidden rounded-none sm:h-auto sm:max-h-[90dvh] sm:max-w-lg sm:rounded-[1.75rem]",
           className
         )}
         onClick={(e) => e.stopPropagation()}
       >
-        <div className="flex shrink-0 items-start justify-between gap-3 px-5 pb-3 pt-[calc(1rem+env(safe-area-inset-top))] sm:px-6 sm:pt-6">
+        {mobileSheet && (
+          <div className="flex shrink-0 justify-center pt-2.5 sm:hidden">
+            <span className="h-1.5 w-11 rounded-full bg-black/15" />
+          </div>
+        )}
+        <div
+          className={cn(
+            "flex shrink-0 items-start justify-between gap-3 px-5 pb-3 sm:px-6 sm:pt-6",
+            mobileSheet ? "pt-2.5" : "pt-[calc(1rem+env(safe-area-inset-top))]"
+          )}
+        >
           <div className="min-w-0">
             {title && (
               <h2 className="break-words text-xl font-bold tracking-tight text-[var(--foreground)]">

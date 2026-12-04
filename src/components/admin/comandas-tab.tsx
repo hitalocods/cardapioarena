@@ -23,9 +23,11 @@ import {
   ReceiptText,
   RefreshCw,
   RotateCcw,
+  Search,
   Split,
   Trash2,
   Users,
+  X,
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
@@ -80,6 +82,14 @@ function FormaIcon({ forma }: { forma: FormaPagamento }) {
   if (forma === "PIX") return <QrCode className="h-4 w-4" />;
   if (forma === "DINHEIRO") return <Banknote className="h-4 w-4" />;
   return <CreditCard className="h-4 w-4" />;
+}
+
+function normalizeSearchText(value: string): string {
+  return value
+    .trim()
+    .toLowerCase()
+    .normalize("NFD")
+    .replace(/[\u0300-\u036f]/g, "");
 }
 
 function formatComandaLabel(c: {
@@ -207,6 +217,19 @@ export function ComandasTab({
   );
   // Modal para adicionar novos itens em uma conta de balcão aberta
   const [addItemModalOpen, setAddItemModalOpen] = React.useState(false);
+  // Busca local na lista de comandas (por nome do cliente ou número da mesa)
+  const [searchQuery, setSearchQuery] = React.useState("");
+
+  const filteredComandas = React.useMemo(() => {
+    const q = normalizeSearchText(searchQuery);
+    if (!q) return comandas;
+    return comandas.filter((c) => {
+      const label = normalizeSearchText(formatComandaLabel(c));
+      const cliente = c.clienteNome ? normalizeSearchText(c.clienteNome) : "";
+      const mesa = c.mesaNumero !== null ? String(c.mesaNumero) : "";
+      return label.includes(q) || cliente.includes(q) || mesa.includes(q);
+    });
+  }, [comandas, searchQuery]);
 
   React.useEffect(() => {
     const timer = window.setTimeout(() => {
@@ -919,6 +942,28 @@ export function ComandasTab({
                 );
               })}
             </div>
+
+            <div className="relative">
+              <Search className="pointer-events-none absolute left-3.5 top-1/2 h-4 w-4 -translate-y-1/2 text-[var(--muted-foreground)]" />
+              <Input
+                type="search"
+                placeholder="Buscar por nome ou mesa..."
+                aria-label="Buscar comanda por nome ou mesa"
+                className="min-h-11 pl-10 pr-10 text-base"
+                value={searchQuery}
+                onChange={(e) => setSearchQuery(e.target.value)}
+              />
+              {searchQuery && (
+                <button
+                  type="button"
+                  onClick={() => setSearchQuery("")}
+                  aria-label="Limpar busca"
+                  className="absolute right-1.5 top-1/2 inline-flex h-9 w-9 -translate-y-1/2 items-center justify-center rounded-full text-[var(--muted-foreground)] hover:bg-[var(--surface-subtle)] hover:text-[var(--foreground)] cursor-pointer"
+                >
+                  <X className="h-4 w-4" />
+                </button>
+              )}
+            </div>
           </div>
 
           <LiveStatusBar
@@ -963,9 +1008,25 @@ export function ComandasTab({
                   : "As comandas encerradas aparecerão aqui."}
               </p>
             </div>
+          ) : filteredComandas.length === 0 ? (
+            <div className="glass-card p-8 text-center">
+              <Search className="mx-auto h-10 w-10 text-[var(--muted-foreground)]" />
+              <p className="mt-3 text-base font-bold text-[var(--foreground)]">
+                Nenhuma comanda encontrada para &ldquo;{searchQuery.trim()}&rdquo;
+              </p>
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                className="mt-3 min-h-11 sm:min-h-9"
+                onClick={() => setSearchQuery("")}
+              >
+                Limpar busca
+              </Button>
+            </div>
           ) : (
             <div className="grid gap-3">
-              {comandas.map((comanda) => {
+              {filteredComandas.map((comanda) => {
                 const isSelected = selectedId === comanda.id;
                 return (
                   <button

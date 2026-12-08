@@ -46,8 +46,9 @@ import { BalcaoVendaModal } from "@/components/admin/balcao-venda-modal";
 import { useWakeLock } from "@/hooks/use-wake-lock";
 import {
   PAUSED_OUTSIDE_HOURS_MESSAGE,
-  usePolling,
+  useAdaptivePolling,
 } from "@/lib/polling";
+import type { AdaptivePollResult } from "@/lib/polling-core";
 import {
   FORMA_PAGAMENTO_LABELS,
   FORMAS_PAGAMENTO_ORDEM,
@@ -329,32 +330,101 @@ export function ComandasTab({
     }
   }, []);
 
-  const refreshComandas = React.useCallback(async (): Promise<boolean> => {
-    const [listOk, detailOk] = await Promise.all([
-      fetchList(statusFilter, false),
-      selectedId ? fetchDetail(selectedId) : Promise.resolve(true),
-    ]);
-    return listOk && detailOk;
-  }, [fetchDetail, fetchList, selectedId, statusFilter]);
+  const pollComandasFetcher = React.useCallback(
+    async (
+      cursor: string | null
+    ): Promise<AdaptivePollResult<ComandaSummaryDTO[]>> => {
+      try {
+        const url = cursor
+          ? `/api/admin/comandas?status=${statusFilter}&desde=${encodeURIComponent(cursor)}`
+          : `/api/admin/comandas?status=${statusFilter}`;
+        const res = await fetch(url, { cache: "no-store" });
+
+        if (res.status === 204) {
+          return { status: "unchanged" };
+        }
+        if (!res.ok) {
+          const data = await res.json().catch(() => ({}));
+          setError(data.error ?? "Erro ao carregar comandas.");
+          return { status: "error" };
+        }
+
+        const data = (await res.json()) as {
+          comandas: ComandaSummaryDTO[];
+          cursor?: string | null;
+          hasOpenOrders?: boolean;
+          lastChangedAt?: string | null;
+        };
+        return {
+          status: "changed",
+          data: data.comandas,
+          cursor: data.cursor ?? null,
+          hasOpenOrders: data.hasOpenOrders ?? false,
+          lastChangeAtMs: data.lastChangedAt
+            ? new Date(data.lastChangedAt).getTime()
+            : null,
+        };
+      } catch {
+        setError("Falha de conexão ao buscar comandas.");
+        return { status: "error" };
+      } finally {
+        setLoadingList(false);
+      }
+    },
+    [statusFilter]
+  );
+
+  const selectedIdRef = React.useRef<string | null>(selectedId);
+  React.useEffect(() => {
+    selectedIdRef.current = selectedId;
+  }, [selectedId]);
+
+  const {
+    isWithinHours,
+    isPausedOutsideHours,
+    triggerNow,
+    enableForTwoHours,
+  } = useAdaptivePolling<ComandaSummaryDTO[]>({
+      channel: `admin-comandas:${statusFilter}`,
+      fetcher: pollComandasFetcher,
+      onData: (list, meta) => {
+        setError(null);
+        setLastUpdatedAt(meta.fetchedAt);
+        setComandas(list);
+        setLoadingList(false);
+        if (statusFilter === "ABERTA") {
+          onOpenCountChange?.(list.length);
+        }
+        if (selectedIdRef.current) {
+          void fetchDetail(selectedIdRef.current);
+        }
+      },
+      onNoChange: (meta) => {
+        setError(null);
+        setLastUpdatedAt(meta.fetchedAt);
+        setLoadingList(false);
+      },
+    });
 
   React.useEffect(() => {
-    let cancelled = false;
-    const initTimer = window.setTimeout(() => {
-      if (!cancelled) {
-        void refreshComandas();
+    if (!isPausedOutsideHours) return;
+    const t = window.setTimeout(() => setLoadingList(false), 0);
+    return () => window.clearTimeout(t);
+  }, [isPausedOutsideHours]);
+
+  React.useEffect(() => {
+    if (!selectedId) return;
+    let active = true;
+    const timer = window.setTimeout(() => {
+      if (active) {
+        void fetchDetail(selectedId);
       }
     }, 0);
     return () => {
-      cancelled = true;
-      window.clearTimeout(initTimer);
+      active = false;
+      window.clearTimeout(timer);
     };
-  }, [refreshComandas]);
-
-  const { isWithinHours, isPausedOutsideHours } = usePolling(
-    refreshComandas,
-    30_000,
-    { runOnMount: false }
-  );
+  }, [fetchDetail, selectedId]);
 
   const { supported: wakeLockSupported, active: wakeLockActive } =
     useWakeLock(isWithinHours);
@@ -912,7 +982,12 @@ export function ComandasTab({
               <Button
                 variant="outline"
                 size="sm"
-                onClick={() => void fetchList(statusFilter, true)}
+                onClick={() => {
+                  setRefreshing(true);
+                  void triggerNow({ ignoreCursor: true }).finally(() =>
+                    setRefreshing(false)
+                  );
+                }}
                 disabled={refreshing}
                 className="shrink-0"
               >
@@ -968,7 +1043,13 @@ export function ComandasTab({
 
           <LiveStatusBar
             lastUpdatedAt={lastUpdatedAt}
-            onRetry={() => void fetchList(statusFilter, true)}
+            onRetry={() => {
+              setRefreshing(true);
+              void triggerNow({ ignoreCursor: true }).finally(() =>
+                setRefreshing(false)
+              );
+            }}
+            onEnableTwoHours={() => void enableForTwoHours()}
             wakeLockSupported={wakeLockSupported}
             wakeLockActive={wakeLockActive}
             pausedMessage={
@@ -1241,6 +1322,7 @@ export function ComandasTab({
                   <LiveStatusBar
                     lastUpdatedAt={lastUpdatedAt}
                     onRetry={() => void fetchDetail(selectedId)}
+                    onEnableTwoHours={() => void enableForTwoHours()}
                     wakeLockSupported={wakeLockSupported}
                     wakeLockActive={wakeLockActive}
                     pausedMessage={

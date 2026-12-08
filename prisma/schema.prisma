@@ -102,6 +102,7 @@ model Comanda {
   @@index([tipo, status])
   @@index([arquivada, tipo, status])
   @@index([mesaNumero, status])
+  @@index([updatedAt])
 }
 
 model Pedido {
@@ -131,6 +132,7 @@ model Pedido {
   @@index([telefone, status])
   @@index([ip, status])
   @@index([mesaNumero, status])
+  @@index([updatedAt])
 }
 
 model Pagamento {
@@ -152,6 +154,7 @@ model Pagamento {
 
   @@index([comandaId])
   @@index([status, createdAt])
+  @@index([updatedAt])
 }
 
 model ItemPedido {

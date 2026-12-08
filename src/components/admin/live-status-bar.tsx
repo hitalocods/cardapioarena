@@ -7,6 +7,7 @@ import { Button } from "@/components/ui/button";
 export function LiveStatusBar({
   lastUpdatedAt,
   onRetry,
+  onEnableTwoHours,
   wakeLockSupported,
   wakeLockActive,
   pausedMessage = null,
@@ -14,6 +15,7 @@ export function LiveStatusBar({
 }: {
   lastUpdatedAt: number | null;
   onRetry?: () => void;
+  onEnableTwoHours?: () => void;
   wakeLockSupported: boolean | null;
   wakeLockActive: boolean;
   pausedMessage?: string | null;
@@ -55,18 +57,31 @@ export function LiveStatusBar({
             <Clock className="h-3.5 w-3.5 shrink-0" />
             {pausedMessage}
           </span>
-          {onRetry && (
-            <Button
-              type="button"
-              size="sm"
-              variant="outline"
-              onClick={onRetry}
-              className="h-7 px-2.5 text-xs"
-            >
-              <RefreshCw className="h-3 w-3" />
-              Atualizar
-            </Button>
-          )}
+          <div className="flex flex-wrap items-center gap-1.5">
+            {onEnableTwoHours && (
+              <Button
+                type="button"
+                size="sm"
+                variant="default"
+                onClick={onEnableTwoHours}
+                className="h-8 px-2.5 text-xs"
+              >
+                Ligar por 2 horas
+              </Button>
+            )}
+            {onRetry && (
+              <Button
+                type="button"
+                size="sm"
+                variant="outline"
+                onClick={onRetry}
+                className="h-8 px-2.5 text-xs"
+              >
+                <RefreshCw className="h-3 w-3" />
+                Atualizar
+              </Button>
+            )}
+          </div>
         </div>
       )}
 
@@ -102,7 +117,9 @@ export function LiveStatusBar({
             }`}
           />
           {lastUpdatedAt === null
-            ? "Conectando..."
+            ? pausedMessage
+              ? "Pausado fora do horário"
+              : "Conectando..."
             : `Última atualização há ${secondsSinceUpdate}s`}
         </span>
 

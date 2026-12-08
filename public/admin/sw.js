@@ -28,14 +28,25 @@ self.addEventListener("push", (event) => {
   }
 
   event.waitUntil(
-    self.registration.showNotification(data.title, {
-      body: data.body,
-      icon: "/admin-icons/icon-192.png",
-      badge: "/admin-icons/icon-192.png",
-      tag: data.tag,
-      renotify: true,
-      data: { url: data.url || "/admin?tab=pedidos" },
-    })
+    Promise.all([
+      self.registration.showNotification(data.title, {
+        body: data.body,
+        icon: "/admin-icons/icon-192.png",
+        badge: "/admin-icons/icon-192.png",
+        tag: data.tag,
+        renotify: true,
+        data: { url: data.url || "/admin?tab=pedidos" },
+      }),
+      self.clients
+        .matchAll({ type: "window", includeUncontrolled: true })
+        .then((clientList) => {
+          for (const client of clientList) {
+            if (client.url.includes("/admin")) {
+              client.postMessage({ type: "AHB_PUSH_RECEIVED", data });
+            }
+          }
+        }),
+    ])
   );
 });
 

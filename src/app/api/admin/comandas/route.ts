@@ -6,6 +6,10 @@ import {
   buildComandaSummaryDTO,
   reconcileSettledComandaIfNeeded,
 } from "@/lib/comandas";
+import {
+  buildPanelCursor,
+  fetchPanelCursorProbe,
+} from "@/lib/polling-cursor";
 
 export async function GET(request: Request) {
   const auth = await requireRole("DONO", "ATENDENTE");
@@ -14,6 +18,7 @@ export async function GET(request: Request) {
   const { searchParams } = new URL(request.url);
   const rawStatus = searchParams.get("status");
   const rawTipo = searchParams.get("tipo");
+  const desde = searchParams.get("desde")?.trim() || null;
   const status: ComandaStatus =
     rawStatus === ComandaStatus.FECHADA
       ? ComandaStatus.FECHADA
@@ -32,6 +37,26 @@ export async function GET(request: Request) {
         };
 
   try {
+    // Única consulta agregada leve para saber se houve qualquer mudança no painel
+    const probe = await fetchPanelCursorProbe(db);
+    const scope = `comandas:${status}:${rawTipo ?? "ALL"}`;
+    const cursor = buildPanelCursor(probe, scope);
+    const lastChangedAt = probe.maxUpdatedAt
+      ? probe.maxUpdatedAt.toISOString()
+      : null;
+
+    if (desde && desde === cursor) {
+      return new NextResponse(null, {
+        status: 204,
+        headers: {
+          "Cache-Control": "no-store",
+          "X-Polling-Cursor": cursor,
+        },
+      });
+    }
+
+    const openOrders = probe.openOrders;
+
     const comandas = await db.comanda.findMany({
       where: {
         status,
@@ -75,6 +100,9 @@ export async function GET(request: Request) {
         return NextResponse.json(
           {
             comandas: summaries.filter((c) => !settledClosedSet.has(c.id)),
+            cursor,
+            hasOpenOrders: openOrders > 0,
+            lastChangedAt,
           },
           { headers: { "Cache-Control": "no-store" } }
         );
@@ -82,7 +110,12 @@ export async function GET(request: Request) {
     }
 
     return NextResponse.json(
-      { comandas: summaries },
+      {
+        comandas: summaries,
+        cursor,
+        hasOpenOrders: openOrders > 0,
+        lastChangedAt,
+      },
       { headers: { "Cache-Control": "no-store" } }
     );
   } catch (error) {

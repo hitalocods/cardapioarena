@@ -21,9 +21,11 @@ import {
   formatTimeBR,
 } from "@/lib/format";
 import {
+  formatOperatingHoursLabel,
   PAUSED_OUTSIDE_HOURS_MESSAGE,
-  usePolling,
+  useAdaptivePolling,
 } from "@/lib/polling";
+import type { AdaptivePollResult } from "@/lib/polling-core";
 
 export interface AdminPedido {
   id: string;
@@ -103,58 +105,108 @@ export function PedidosTab({
     soundEnabledRef.current = soundEnabled;
   }, [soundEnabled]);
 
-  const fetchPedidos = React.useCallback(
-    async (manual = false): Promise<boolean> => {
-      if (manual) setRefreshing(true);
-      try {
-        const res = await fetch("/api/admin/pedidos?abertos=true", {
-          cache: "no-store",
-        });
-        if (!res.ok) {
-          const data = await res.json().catch(() => ({}));
-          setError(data.error ?? "Erro ao carregar pedidos.");
-          return false;
-        }
+  const applyIncomingPedidos = React.useCallback(
+    async (incoming: AdminPedido[], fetchedAt: number) => {
+      setError(null);
+      setLastUpdatedAt(fetchedAt);
+      setPedidos(incoming);
+      onCountChange?.(incoming.length);
 
-        const data = (await res.json()) as { pedidos: AdminPedido[] };
-        setError(null);
-        setLastUpdatedAt(Date.now());
-        setPedidos(data.pedidos);
-        onCountChange?.(data.pedidos.length);
-
-        const incomingIds = new Set(data.pedidos.map((p) => p.id));
-        if (knownIdsRef.current !== null) {
-          const hasNew = data.pedidos.some(
-            (p) => !knownIdsRef.current!.has(p.id)
-          );
-          if (hasNew && soundEnabledRef.current && audioCtxRef.current) {
-            if (audioCtxRef.current.state === "suspended") {
-              await audioCtxRef.current.resume().catch(() => {});
-            }
-            playAlertChime(audioCtxRef.current);
+      const incomingIds = new Set(incoming.map((p) => p.id));
+      if (knownIdsRef.current !== null) {
+        const hasNew = incoming.some((p) => !knownIdsRef.current!.has(p.id));
+        if (hasNew && soundEnabledRef.current && audioCtxRef.current) {
+          if (audioCtxRef.current.state === "suspended") {
+            await audioCtxRef.current.resume().catch(() => {});
           }
+          playAlertChime(audioCtxRef.current);
         }
-        knownIdsRef.current = incomingIds;
-        return true;
-      } catch {
-        setError("Falha de conexão ao buscar pedidos.");
-        return false;
-      } finally {
-        setLoading(false);
-        setRefreshing(false);
       }
+      knownIdsRef.current = incomingIds;
+      setLoading(false);
     },
     [onCountChange]
   );
 
-  const pollPedidos = React.useCallback(
-    () => fetchPedidos(false),
-    [fetchPedidos]
+  const pollPedidosFetcher = React.useCallback(
+    async (
+      cursor: string | null
+    ): Promise<AdaptivePollResult<AdminPedido[]>> => {
+      try {
+        const url = cursor
+          ? `/api/admin/pedidos?abertos=true&desde=${encodeURIComponent(cursor)}`
+          : "/api/admin/pedidos?abertos=true";
+        const res = await fetch(url, { cache: "no-store" });
+
+        if (res.status === 204) {
+          return { status: "unchanged" };
+        }
+        if (!res.ok) {
+          const data = await res.json().catch(() => ({}));
+          setError(data.error ?? "Erro ao carregar pedidos.");
+          return { status: "error" };
+        }
+
+        const data = (await res.json()) as {
+          pedidos: AdminPedido[];
+          cursor?: string | null;
+          hasOpenOrders?: boolean;
+          lastChangedAt?: string | null;
+        };
+        return {
+          status: "changed",
+          data: data.pedidos,
+          cursor: data.cursor ?? null,
+          hasOpenOrders: data.hasOpenOrders ?? data.pedidos.length > 0,
+          lastChangeAtMs: data.lastChangedAt
+            ? new Date(data.lastChangedAt).getTime()
+            : null,
+        };
+      } catch {
+        setError("Falha de conexão ao buscar pedidos.");
+        return { status: "error" };
+      } finally {
+        setLoading(false);
+      }
+    },
+    []
   );
 
-  const { isWithinHours, isPausedOutsideHours } = usePolling(
-    pollPedidos,
-    25_000
+  const {
+    isWithinHours,
+    isPausedOutsideHours,
+    currentIntervalMs,
+    triggerNow,
+    enableForTwoHours,
+  } = useAdaptivePolling<AdminPedido[]>({
+    channel: "admin-pedidos",
+    fetcher: pollPedidosFetcher,
+    onData: (incoming, meta) => {
+      void applyIncomingPedidos(incoming, meta.fetchedAt);
+    },
+    onNoChange: (meta) => {
+      setError(null);
+      setLastUpdatedAt(meta.fetchedAt);
+      setLoading(false);
+    },
+  });
+
+  React.useEffect(() => {
+    if (!isPausedOutsideHours) return;
+    const t = window.setTimeout(() => setLoading(false), 0);
+    return () => window.clearTimeout(t);
+  }, [isPausedOutsideHours]);
+
+  const fetchPedidos = React.useCallback(
+    async (manual = false) => {
+      if (manual) setRefreshing(true);
+      try {
+        await triggerNow({ ignoreCursor: true });
+      } finally {
+        if (manual) setRefreshing(false);
+      }
+    },
+    [triggerNow]
   );
 
   const { supported: wakeLockSupported, active: wakeLockActive } =
@@ -230,7 +282,9 @@ export function PedidosTab({
             Pedidos Abertos ({pedidos.length})
           </h2>
           <p className="text-xs text-[var(--muted-foreground)]">
-            Atualiza automaticamente a cada 25 segundos com a tela visível (10h às 24h).
+            {currentIntervalMs !== null
+              ? `Atualização adaptativa a cada ${Math.round(currentIntervalMs / 1000)}s com a tela visível (${formatOperatingHoursLabel()}).`
+              : `${PAUSED_OUTSIDE_HOURS_MESSAGE} (${formatOperatingHoursLabel()}).`}
           </p>
         </div>
 
@@ -270,6 +324,7 @@ export function PedidosTab({
       <LiveStatusBar
         lastUpdatedAt={lastUpdatedAt}
         onRetry={() => void fetchPedidos(true)}
+        onEnableTwoHours={() => void enableForTwoHours()}
         wakeLockSupported={wakeLockSupported}
         wakeLockActive={wakeLockActive}
         pausedMessage={

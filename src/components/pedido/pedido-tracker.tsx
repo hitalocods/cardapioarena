@@ -46,6 +46,61 @@ export function PedidoTracker({
 
   const isOpen = isOpenOrderStatus(pedido.status);
 
+  React.useEffect(() => {
+    // Polling de 8s somente enquanto o pedido estiver aberto e a aba visível; para em ENTREGUE ou CANCELADO
+    if (!isOpen) return;
+
+    let cancelled = false;
+    let timer: number | null = null;
+    let inFlight = false;
+
+    const clearTimer = () => {
+      if (timer !== null) {
+        window.clearTimeout(timer);
+        timer = null;
+      }
+    };
+
+    const scheduleNext = () => {
+      clearTimer();
+      if (cancelled || document.visibilityState !== "visible") return;
+      timer = window.setTimeout(() => {
+        void runFetch();
+      }, 8_000);
+    };
+
+    const runFetch = async () => {
+      if (cancelled || inFlight || document.visibilityState !== "visible") {
+        return;
+      }
+      inFlight = true;
+      clearTimer();
+      try {
+        await fetchLatest();
+      } finally {
+        inFlight = false;
+        scheduleNext();
+      }
+    };
+
+    const onVisibility = () => {
+      if (document.visibilityState === "visible") {
+        void runFetch();
+      } else {
+        clearTimer();
+      }
+    };
+
+    scheduleNext();
+    document.addEventListener("visibilitychange", onVisibility);
+
+    return () => {
+      cancelled = true;
+      clearTimer();
+      document.removeEventListener("visibilitychange", onVisibility);
+    };
+  }, [isOpen, fetchLatest]);
+
   const isCancelado = pedido.status === "CANCELADO";
   const statusStyle = isCancelado
     ? PEDIDO_STATUS_STYLES.CANCELADO

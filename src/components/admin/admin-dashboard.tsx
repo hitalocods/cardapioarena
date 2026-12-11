@@ -15,6 +15,7 @@ import {
   QrCode,
   ReceiptText,
   RefreshCw,
+  ShieldAlert,
   Store,
   TableProperties,
   X,
@@ -32,6 +33,7 @@ import { ProdutosTab } from "@/components/admin/produtos-tab";
 import { MesasTab } from "@/components/admin/mesas-tab";
 import { ResumoTab } from "@/components/admin/resumo-tab";
 import { QrcodeTab } from "@/components/admin/qrcode-tab";
+import { InfoSuporteTab } from "@/components/admin/info-suporte-tab";
 import { AdminPwaControls } from "@/components/admin/admin-pwa-controls";
 
 export type TabId =
@@ -43,7 +45,8 @@ export type TabId =
   | "produtos"
   | "mesas"
   | "resumo"
-  | "qrcode";
+  | "qrcode"
+  | "suporte";
 
 const VALID_TABS = new Set<TabId>([
   "pedidos",
@@ -55,6 +58,7 @@ const VALID_TABS = new Set<TabId>([
   "mesas",
   "resumo",
   "qrcode",
+  "suporte",
 ]);
 
 const DONO_ONLY_TABS = new Set<TabId>([
@@ -75,6 +79,7 @@ const TAB_TITLES: Record<TabId, string> = {
   mesas: "Mesas",
   resumo: "Dashboard",
   qrcode: "QR Code",
+  suporte: "Licença e Suporte",
 };
 
 export function AdminDashboard({
@@ -277,6 +282,12 @@ export function AdminDashboard({
       value: "qrcode",
       label: "QR Code",
       icon: <QrCode className="h-4 w-4" />,
+    },
+    {
+      value: "suporte",
+      label: "Licença e Suporte",
+      alertBadge: "Aviso",
+      icon: <ShieldAlert className="h-4 w-4" />,
     },
   ];
 
@@ -642,6 +653,7 @@ export function AdminDashboard({
         />
       )}
       {role === "DONO" && tab === "qrcode" && <QrcodeTab />}
+      {tab === "suporte" && <InfoSuporteTab />}
 
       {/* Ações rápidas fixas no rodapé mobile */}
       {showMobileQuickBar && (

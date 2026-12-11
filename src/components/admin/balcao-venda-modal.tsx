@@ -136,12 +136,19 @@ export function BalcaoVendaModal({
   const [submitting, setSubmitting] = React.useState(false);
   const idempotencyKeyRef = React.useRef<string | null>(null);
   const nextDraftSeqRef = React.useRef(2);
+  const targetComandaId = targetComanda?.id ?? null;
+  const targetComandaRef = React.useRef(targetComanda);
+
+  React.useEffect(() => {
+    targetComandaRef.current = targetComanda;
+  }, [targetComanda]);
 
   React.useEffect(() => {
     if (!open) return;
 
     let active = true;
     idempotencyKeyRef.current = null;
+    const initialTarget = targetComandaRef.current;
 
     const initTimer = window.setTimeout(() => {
       if (!active) return;
@@ -151,11 +158,11 @@ export function BalcaoVendaModal({
       setCategoria("Todos");
       setCart({});
       setQuadraPriceInputs({});
-      if (targetComanda) {
+      if (initialTarget) {
         setPagarDepois(true);
         setContaDestinoMode("existente");
-        setSelectedContaId(targetComanda.id);
-        setNomeCliente(targetComanda.clienteNome);
+        setSelectedContaId(initialTarget.id);
+        setNomeCliente(initialTarget.clienteNome);
       } else {
         setPagarDepois(false);
         setContaDestinoMode(null);
@@ -184,7 +191,7 @@ export function BalcaoVendaModal({
     const requests: Promise<Response>[] = [
       fetch("/api/admin/garcom/catalogo", { cache: "no-store" }),
     ];
-    if (!targetComanda) {
+    if (!initialTarget) {
       requests.push(fetch("/api/admin/balcao/contas", { cache: "no-store" }));
     }
 
@@ -217,7 +224,7 @@ export function BalcaoVendaModal({
       active = false;
       window.clearTimeout(initTimer);
     };
-  }, [open, targetComanda]);
+  }, [open, targetComandaId]);
 
   const categorias = React.useMemo(() => {
     const set = new Set<string>(["Todos"]);
@@ -550,6 +557,8 @@ export function BalcaoVendaModal({
       open={open}
       onOpenChange={onOpenChange}
       mobileSheet
+      closeOnOverlayClick={false}
+      closeOnEscape={false}
       title={
         isAddToExistingMode
           ? `Adicionar itens · ${targetComanda!.clienteNome}`
@@ -629,6 +638,11 @@ export function BalcaoVendaModal({
               className="min-h-11 pl-10 text-base"
               value={busca}
               onChange={(e) => setBusca(e.target.value)}
+              onKeyDown={(e) => {
+                if (e.key === "Enter") {
+                  e.preventDefault();
+                }
+              }}
             />
           </div>
 

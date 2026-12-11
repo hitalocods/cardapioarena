@@ -13,6 +13,8 @@ interface DialogProps {
   footer?: React.ReactNode;
   className?: string;
   mobileSheet?: boolean;
+  closeOnOverlayClick?: boolean;
+  closeOnEscape?: boolean;
 }
 
 export function Dialog({
@@ -24,20 +26,24 @@ export function Dialog({
   footer,
   className,
   mobileSheet = false,
+  closeOnOverlayClick = true,
+  closeOnEscape = true,
 }: DialogProps) {
+  const mouseDownOnOverlayRef = React.useRef(false);
+
   React.useEffect(() => {
     if (!open) return;
     const prevOverflow = document.body.style.overflow;
     document.body.style.overflow = "hidden";
     const onKeyDown = (e: KeyboardEvent) => {
-      if (e.key === "Escape") onOpenChange(false);
+      if (closeOnEscape && e.key === "Escape") onOpenChange(false);
     };
     window.addEventListener("keydown", onKeyDown);
     return () => {
       document.body.style.overflow = prevOverflow;
       window.removeEventListener("keydown", onKeyDown);
     };
-  }, [open, onOpenChange]);
+  }, [closeOnEscape, open, onOpenChange]);
 
   if (!open) return null;
 
@@ -46,7 +52,20 @@ export function Dialog({
       className="fixed inset-0 z-50 flex items-end justify-center bg-black/45 p-0 backdrop-blur-xs sm:items-center sm:p-4"
       role="dialog"
       aria-modal="true"
-      onClick={() => onOpenChange(false)}
+      onMouseDown={(e) => {
+        mouseDownOnOverlayRef.current = e.target === e.currentTarget;
+      }}
+      onClick={(e) => {
+        const startedOnOverlay = mouseDownOnOverlayRef.current;
+        mouseDownOnOverlayRef.current = false;
+        if (
+          closeOnOverlayClick &&
+          startedOnOverlay &&
+          e.target === e.currentTarget
+        ) {
+          onOpenChange(false);
+        }
+      }}
     >
       <div
         className={cn(

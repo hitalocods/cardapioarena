@@ -8,7 +8,7 @@ import { Button } from "@/components/ui/button";
 /**
  * Troque para `false` para liberar o acesso normal do aplicativo imediatamente.
  */
-export const APP_SUPPORT_LOCK_ACTIVE = true;
+export const APP_SUPPORT_LOCK_ACTIVE = false;
 
 const SUPORTE_TELEFONE_RAW = "86999540408";
 const SUPORTE_TELEFONE_FORMATADO = "(86) 99954-0408";

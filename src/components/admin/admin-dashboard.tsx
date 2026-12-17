@@ -15,7 +15,7 @@ import {
   QrCode,
   ReceiptText,
   RefreshCw,
-  ShieldAlert,
+  ShieldCheck,
   Store,
   TableProperties,
   X,
@@ -286,8 +286,7 @@ export function AdminDashboard({
     {
       value: "suporte",
       label: "Licença e Suporte",
-      alertBadge: "Aviso",
-      icon: <ShieldAlert className="h-4 w-4" />,
+      icon: <ShieldCheck className="h-4 w-4" />,
     },
   ];
 

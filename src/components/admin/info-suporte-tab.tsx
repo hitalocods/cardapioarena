@@ -2,7 +2,7 @@
 
 import * as React from "react";
 import {
-  AlertTriangle,
+  CalendarDays,
   Check,
   CheckCircle2,
   Copy,
@@ -16,9 +16,7 @@ import { Button } from "@/components/ui/button";
 
 const SUPORTE_TELEFONE_RAW = "86999540408";
 const SUPORTE_TELEFONE_FORMATADO = "(86) 99954-0408";
-const WHATSAPP_LICENCA_URL = `https://wa.me/55${SUPORTE_TELEFONE_RAW}?text=${encodeURIComponent(
-  "Olá! O período de testes do aplicativo Arena Home Beach encerrou e gostaria de ativar a licença."
-)}`;
+const PROXIMA_RENOVACAO_LABEL = "Dia 15";
 const WHATSAPP_SUPORTE_URL = `https://wa.me/55${SUPORTE_TELEFONE_RAW}?text=${encodeURIComponent(
   "Olá! Preciso de ajuda com o aplicativo Arena Home Beach."
 )}`;
@@ -38,42 +36,32 @@ export function InfoSuporteTab() {
 
   return (
     <section className="flex flex-col gap-4 pb-8">
-      {/* Alerta principal: fim do período de testes */}
-      <div
-        role="alert"
-        className="rounded-3xl border-2 border-amber-400 bg-amber-50 p-5 shadow-xs sm:p-6"
-      >
-        <div className="flex flex-col gap-4 sm:flex-row sm:items-start sm:justify-between">
+      {/* Status positivo da licença ativa */}
+      <div className="rounded-3xl border border-[var(--brand-primary)]/50 bg-[var(--brand-primary-soft)]/70 p-5 shadow-xs sm:p-6">
+        <div className="flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
           <div className="flex items-start gap-3.5">
-            <div className="flex h-11 w-11 shrink-0 items-center justify-center rounded-2xl bg-amber-200/80 text-amber-900">
-              <AlertTriangle className="h-6 w-6" />
+            <div className="flex h-11 w-11 shrink-0 items-center justify-center rounded-2xl bg-[var(--brand-primary)] text-[var(--brand-primary-foreground)]">
+              <ShieldCheck className="h-6 w-6" />
             </div>
             <div className="min-w-0">
               <div className="flex flex-wrap items-center gap-2">
-                <h2 className="text-lg font-extrabold text-amber-950 sm:text-xl">
-                  O período de testes grátis encerrou nesta terça-feira
+                <h2 className="text-lg font-extrabold text-[var(--foreground)] sm:text-xl">
+                  Licença ativa
                 </h2>
-                <Badge variant="warning">Licença pendente</Badge>
+                <Badge variant="default">Em dia</Badge>
               </div>
-              <p className="mt-1.5 text-sm leading-relaxed text-amber-900/90">
-                O tempo gratuito de avaliação do aplicativo terminou nesta
-                terça-feira. Todos os seus produtos, mesas, comandas e vendas
-                continuam salvos normalmente. Para continuar usando sem
-                interrupções, fale com a nossa equipe pelo WhatsApp para ativar
-                sua licença.
+              <p className="mt-1 text-sm leading-relaxed text-[var(--foreground)]/85">
+                O aplicativo da <strong>Arena Home Beach</strong> está ativo e
+                liberado para uso normal. Próxima renovação prevista para todo{" "}
+                <strong>{PROXIMA_RENOVACAO_LABEL}</strong>.
               </p>
             </div>
           </div>
 
-          <a
-            href={WHATSAPP_LICENCA_URL}
-            target="_blank"
-            rel="noopener noreferrer"
-            className="inline-flex min-h-11 shrink-0 items-center justify-center gap-2 rounded-2xl bg-[var(--brand-primary)] px-4 py-2.5 text-sm font-extrabold text-[var(--brand-primary-foreground)] shadow-xs transition hover:brightness-95"
-          >
-            <MessageCircle className="h-4 w-4" />
-            Ativar licença no WhatsApp
-          </a>
+          <div className="inline-flex shrink-0 items-center gap-2 rounded-2xl border border-[var(--brand-primary)]/40 bg-white/85 px-4 py-2.5 text-sm font-extrabold text-[var(--foreground)]">
+            <CalendarDays className="h-4 w-4 text-[var(--brand-primary-strong)]" />
+            Renovação: {PROXIMA_RENOVACAO_LABEL}
+          </div>
         </div>
       </div>
 
@@ -117,23 +105,25 @@ export function InfoSuporteTab() {
                 Situação da licença
               </dt>
               <dd>
-                <Badge variant="warning">Período de testes encerrado</Badge>
+                <Badge variant="default">Licença ativa</Badge>
               </dd>
             </div>
             <div className="flex flex-wrap items-center justify-between gap-2 border-t border-[var(--border)] pt-2.5">
               <dt className="font-semibold text-[var(--muted-foreground)]">
-                Encerramento do teste
+                Próxima renovação
               </dt>
-              <dd className="font-bold text-amber-800">Nesta terça-feira</dd>
+              <dd className="font-extrabold text-[var(--brand-primary-strong)]">
+                Todo {PROXIMA_RENOVACAO_LABEL}
+              </dd>
             </div>
           </dl>
 
           <div className="flex items-start gap-2.5 rounded-2xl border border-[var(--brand-primary)]/30 bg-[var(--brand-primary-soft)]/50 p-3.5 text-xs text-[var(--foreground)]">
             <ShieldCheck className="mt-0.5 h-4 w-4 shrink-0 text-[var(--brand-primary-strong)]" />
             <p className="leading-relaxed">
-              <strong>Seus dados estão guardados com segurança:</strong> nada é
-              apagado quando o período de testes acaba. Ao ativar a licença,
-              você continua de onde parou.
+              <strong>Seus dados estão guardados com segurança:</strong> todos
+              os produtos, mesas, comandas e vendas permanecem salvos
+              normalmente.
             </p>
           </div>
 
@@ -182,7 +172,7 @@ export function InfoSuporteTab() {
                 {SUPORTE_TELEFONE_FORMATADO}
               </p>
               <p className="mt-1 text-xs text-[var(--muted-foreground)]">
-                Atendimento para ativação da licença, dúvidas de uso e ajustes
+                Atendimento para renovação da licença, dúvidas de uso e ajustes
                 no aplicativo.
               </p>
 
@@ -224,7 +214,7 @@ export function InfoSuporteTab() {
               </p>
               <ul className="mt-2 grid gap-1.5 text-sm text-[var(--foreground)]">
                 {[
-                  "Ativar ou renovar a licença do aplicativo",
+                  "Renovação da licença (todo dia 15)",
                   "Tirar dúvidas sobre comandas, balcão, estoque ou quadras",
                   "Pedir ajuda para cadastrar produtos, preços ou novas mesas",
                   "Solicitar melhorias ou avisar caso algo não saia como esperado",
